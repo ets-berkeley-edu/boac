@@ -159,10 +159,18 @@ class UserTag(Base):
         return {row.user_id for row in rows}
 
     @classmethod
-    def get_all_for_user(cls, user_id, archived=False):
+    def get_all_for_user(cls, user_id, archived=False, limit=10, offset=0):
+        return cls._query_for_user(user_id, archived).order_by(cls.created_at.desc(), cls.id.desc()).offset(offset).limit(limit).all()
+
+    @classmethod
+    def count_for_user(cls, user_id, archived=False):
+        return cls._query_for_user(user_id, archived).count()
+
+    @classmethod
+    def _query_for_user(cls, user_id, archived):
         return cls.query.filter(
             and_(cls.user_id == user_id, cls.deleted_at == None, cls.archived_by_user == archived),  # noqa: E711
-        ).order_by(cls.created_at.desc(), cls.id.desc()).all()
+        )
 
     @classmethod
     def get_unread_count(cls, user_id):

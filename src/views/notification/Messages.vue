@@ -37,7 +37,7 @@
               id="notifications-archived-count"
               class="notifications-count"
             >
-              {{ pluralize('Msg', size(archivedNotifications)) }}.
+              {{ pluralize('Msg', archivePage.total) }}.
             </span>
           </div>
           <v-progress-linear
@@ -130,6 +130,20 @@
               </div>
             </li>
           </ul>
+          <div v-if="!isLoading && totalCount > 0 && !hasMorePages" class="py-4 text-medium-emphasis">
+            Showing all {{ totalCount }} messages.
+          </div>
+          <div v-if="!isLoading && hasMorePages" class="py-2 text-center">
+            <v-btn
+              id="show-more-btn"
+              color="primary"
+              :disabled="isFetchingMore"
+              :loading="isFetchingMore"
+              text="Show More"
+              variant="text"
+              @click="showMore"
+            />
+          </div>
         </section>
       </v-col>
       <v-col
@@ -139,7 +153,7 @@
         sm="7"
       >
         <section id="message-detail" aria-labelledby="detail-header" class="message-detail pl-md-6">
-          <h2 v-if="!selectedNotification" id="detail-header" class="font-weight-regular text-medium-emphasis">
+          <h2 v-if="!selectedNotification && !isLoading" id="detail-header" class="font-weight-regular text-medium-emphasis">
             No messages {{ size(filteredNotifications) ? 'selected' : '' }}
           </h2>
           <div v-if="selectedMessage">
@@ -242,7 +256,7 @@
 <script setup lang="ts">
 import {computed, onMounted, ref, watch} from 'vue'
 import {DateTime} from 'luxon'
-import {filter, find, findIndex, get, includes, intersection, isEmpty, noop, orderBy, reject, size} from 'lodash'
+import {filter, find, findIndex, get, includes, intersection, isEmpty, last, map, noop, orderBy, reject, size} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
 import AcademicTimelineCategory from '@/components/student/profile/academic-timeline/AcademicTimelineCategory.vue'
 import AdvisingAppointment from '@/components/appointment/AdvisingAppointment'
@@ -259,18 +273,26 @@ import {useContextStore} from '@/stores/context'
 const contextStore = useContextStore()
 const currentUser = contextStore.currentUser
 
+const archivePage = ref({loaded: 0, total: 0})
 const archivedNotifications = ref(undefined)
 const filtersApplied = ref<string[]>(['all'])
 const filteredNotifications = computed(() => {
   const visibleNotifications = showingArchive.value ? archivedNotifications.value : notifications.value
   return filter(visibleNotifications, matchesFilters)
 })
+const hasMorePages = computed(() => {
+  const page = showingArchive.value ? archivePage.value : inboxPage.value
+  return page.loaded < page.total
+})
+const inboxPage = ref({loaded: 0, total: 0})
+const isFetchingMore = ref(false)
 const isLoading = ref(false)
 const notifications = ref(undefined)
 const selectedNotification = ref(undefined)
 const selectedMessage = computed(() => get(selectedNotification.value, 'object'))
 const selectedMessageAuthor = computed(() => get(selectedMessage.value, 'author') || get(selectedMessage.value, 'advisor'))
 const showingArchive = ref(false)
+const totalCount = computed(() => showingArchive.value ? archivePage.value.total : inboxPage.value.total)
 
 const MESSAGE_TYPES = {
   appointment: {name: 'Appointment'},
@@ -333,6 +355,8 @@ const getAllowedActions = notification => {
   ]
 }
 
+const isNewer = (a, b) => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id)
+
 const matchesFilters = message => {
   if (includes(filtersApplied.value, 'all')) {
     return true
@@ -364,10 +388,23 @@ const messageTitle = message => {
 const moveBetweenLists = notification => {
   // Archiving moves a notification from the inbox to the archive, and unarchiving moves it back.
   const index = findIndex(filteredNotifications.value, {id: notification.id})
-  const [fromList, toList] = notification.archivedByUser ? [notifications, archivedNotifications] : [archivedNotifications, notifications]
+  const [fromList, fromPage, toList, toPage] = notification.archivedByUser
+    ? [notifications, inboxPage, archivedNotifications, archivePage]
+    : [archivedNotifications, archivePage, notifications, inboxPage]
   fromList.value = reject(fromList.value, {id: notification.id})
+  // Update loaded and total counts for the list it was removed from.
+  fromPage.value = {loaded: fromPage.value.loaded - 1, total: fromPage.value.total - 1}
   if (toList.value) {
-    toList.value = orderBy([...toList.value, notification], ['createdAt', 'id'], ['desc', 'desc'])
+    const wasFullyLoaded = toPage.value.loaded >= toPage.value.total
+    const oldestLoaded = last(toList.value)
+    if (wasFullyLoaded || !oldestLoaded || isNewer(notification, oldestLoaded)) {
+      toList.value = orderBy([...toList.value, notification], ['createdAt', 'id'], ['desc', 'desc'])
+      // Update loaded and total counts for the list it was added to.
+      toPage.value = {loaded: toPage.value.loaded + 1, total: toPage.value.total + 1}
+    } else {
+      // An older tag belongs to a page not fetched yet.
+      toPage.value = {...toPage.value, total: toPage.value.total + 1}
+    }
   }
   if (get(selectedNotification.value, 'id') === notification.id) {
     selectedNotification.value = undefined
@@ -380,8 +417,9 @@ const onToggleArchive = () => {
   showingArchive.value = !showingArchive.value
   if (showingArchive.value && !archivedNotifications.value) {
     isLoading.value = true
-    getArchivedUserTags().then(data => {
-      archivedNotifications.value = data.archived
+    getArchivedUserTags(0).then(data => {
+      archivedNotifications.value = filter(data.archived, 'object')
+      archivePage.value = {loaded: size(data.archived), total: data.totalCount}
     }).finally(() => isLoading.value = false)
   }
 }
@@ -396,8 +434,9 @@ const permalinkAnchor = notification => {
 
 const refreshList = () => {
   isLoading.value = true
-  return listUserTags().then(data => {
+  return listUserTags(0).then(data => {
     notifications.value = filter(data.notifications, 'object')
+    inboxPage.value = {loaded: size(data.notifications), total: data.totalCount}
   }).finally(() => isLoading.value = false)
 }
 
@@ -407,6 +446,26 @@ const showDetail = notification => {
     notification.readByUser = data.readByUser
     currentUser.myUnreadMessageCount = data.myUnreadMessageCount
   })
+}
+
+const showMore = () => {
+  const isArchive = showingArchive.value
+  const [list, page, fetchPage, key] = isArchive
+    ? [archivedNotifications, archivePage, getArchivedUserTags, 'archived']
+    : [notifications, inboxPage, listUserTags, 'notifications']
+  isFetchingMore.value = true
+  fetchPage(page.value.loaded).then(data => {
+    // A tag created since the last page pushes the rest down one place, so a new page can repeat a tag already shown.
+    const shownIds = new Set(map(list.value, 'id'))
+    const added = filter(data[key], notification => notification.object && !shownIds.has(notification.id))
+    list.value = [...list.value, ...added]
+    page.value = {loaded: page.value.loaded + size(data[key]), total: data.totalCount}
+    const firstShown = find(added, matchesFilters)
+    if (firstShown) {
+      putFocusNextTick(`${firstShown.objectType}-${firstShown.id}-select-btn`)
+    }
+    alertScreenReader(`${pluralize('more message', size(added))} loaded`)
+  }).finally(() => isFetchingMore.value = false)
 }
 
 const taggedItem = notification => {
