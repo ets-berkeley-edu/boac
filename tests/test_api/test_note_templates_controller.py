@@ -26,9 +26,12 @@ ENHANCEMENTS, OR MODIFICATIONS.
 import simplejson as json
 from sqlalchemy import and_
 
+from boac import std_commit
 from boac.models.authorized_user import AuthorizedUser
+from boac.models.note import Note
 from boac.models.note_template import NoteTemplate
 from boac.models.note_template_attachment import NoteTemplateAttachment
+from tests.conftest import _create_mock_note
 from tests.util import mock_advising_note_s3_bucket
 
 admin_uid = '2040'
@@ -36,6 +39,7 @@ ce3_advisor_uid = '2525'
 coe_advisor_uid = '1133399'
 coe_advisor_no_advising_data_uid = '1022796'
 l_s_major_advisor_uid = '242881'
+note_author_uid = '90412'
 
 
 class TestGetNoteTemplate:
@@ -134,7 +138,7 @@ class TestCreateNoteTemplate:
 
     def test_create_note_template(self, client, fake_auth, mock_advising_note):
         """Create a note template."""
-        fake_auth.login(coe_advisor_uid)
+        fake_auth.login(note_author_uid)
         title = 'I get it, I got it'
         api_json = _api_create_note_template(
             client=client,
@@ -149,6 +153,109 @@ class TestCreateNoteTemplate:
         assert note_template.title == title
         assert len(note_template.topics) == 4
         assert len(note_template.attachments) == 1
+
+    def test_cannot_template_another_advisors_note(self, client, fake_auth, mock_advising_note):
+        """A template can only be made from the user's own note."""
+        fake_auth.login(coe_advisor_uid)
+        _api_create_note_template(
+            client=client,
+            expected_status_code=404,
+            note_id=mock_advising_note.id,
+            title='Not mine',
+        )
+
+    def test_cannot_template_another_advisors_draft(self, client, fake_auth, mock_note_draft):
+        """Another advisor's unpublished draft stays unreadable through templates."""
+        fake_auth.login(coe_advisor_uid)
+        _api_create_note_template(
+            client=client,
+            expected_status_code=404,
+            note_id=mock_note_draft.id,
+            title='Not mine',
+        )
+
+    def test_cannot_template_private_note_of_another_advisor(self, app, client, db, fake_auth):
+        """A private CE3 note can't be templated, nor its attachment copied, by an advisor outside CE3."""
+        note = _create_mock_note(
+            app=app,
+            attachment='fixtures/mock_advising_note_attachment_1.txt',
+            author_dept_codes=['ZCEEE'],
+            author_uid=ce3_advisor_uid,
+            db=db,
+            is_private=True,
+        )
+        try:
+            fake_auth.login(l_s_major_advisor_uid)
+            _api_create_note_template(
+                client=client,
+                expected_status_code=404,
+                note_id=note.id,
+                title='Not mine',
+            )
+        finally:
+            # The note is created outside a fixture, so remove it here to keep other tests' note counts stable.
+            Note.delete(note_id=note.id)
+            std_commit(allow_test_environment=True)
+
+    def test_unknown_note(self, client, fake_auth):
+        """Returns 404, not a server error, when the note does not exist."""
+        fake_auth.login(note_author_uid)
+        _api_create_note_template(
+            client=client,
+            expected_status_code=404,
+            note_id=99999999,
+            title='No such note',
+        )
+
+
+class TestTemplateAttachmentsOnNotes:
+    """The templateAttachmentIds sent when updating a note must belong to the user's own templates."""
+
+    @classmethod
+    def _create_draft(cls, client):
+        response = client.post('/api/note/create_draft', content_type='application/json', data=json.dumps({'sid': None}))
+        assert response.status_code == 200
+        return response.json['id']
+
+    @classmethod
+    def _update_draft(cls, client, note_id, template_attachment_ids):
+        return client.post(
+            '/api/notes/update',
+            buffered=True,
+            content_type='multipart/form-data',
+            data={
+                'id': note_id,
+                'body': 'scratch',
+                'isDraft': 'true',
+                'isPrivate': 'false',
+                'subject': 'scratch',
+                'sids': [],
+                'templateAttachmentIds': ','.join(str(i) for i in template_attachment_ids),
+                'topics': [],
+            },
+        )
+
+    def test_cannot_use_another_users_template_attachment(self, client, fake_auth, mock_note_template):
+        """Another advisor's template attachment cannot be copied onto a note."""
+        fake_auth.login(coe_advisor_uid)
+        draft_id = self._create_draft(client)
+        response = self._update_draft(client, draft_id, [mock_note_template.attachments[0].id])
+        assert response.status_code == 404
+        assert not client.get(f'/api/note/{draft_id}').json['attachments']
+
+    def test_rejects_non_numeric_attachment_ids(self, client, fake_auth):
+        """Malformed IDs are a client error."""
+        fake_auth.login(coe_advisor_uid)
+        draft_id = self._create_draft(client)
+        assert self._update_draft(client, draft_id, ['abc']).status_code == 400
+
+    def test_can_use_own_template_attachment(self, client, fake_auth, mock_note_template):
+        """The template's creator can still attach its files."""
+        fake_auth.login(l_s_major_advisor_uid)
+        draft_id = self._create_draft(client)
+        response = self._update_draft(client, draft_id, [mock_note_template.attachments[0].id])
+        assert response.status_code == 200
+        assert len(response.json['attachments']) == 1
 
 
 class TestUpdateNoteTemplate:
@@ -383,7 +490,7 @@ class TestDeleteNoteTemplate:
 
     def test_delete_note_template_with_attachments(self, client, fake_auth, mock_note_draft):
         """Delete note template that has an attachment."""
-        fake_auth.login(l_s_major_advisor_uid)
+        fake_auth.login(note_author_uid)
         note_template = _api_create_note_template(
             client=client,
             note_id=mock_note_draft.id,

@@ -31,11 +31,12 @@ from flask_login import current_user
 
 from boac.api.auth_utils import is_authorized_peer_advisor_manager
 from boac.api.decorators import peer_advisor_manager_in_department, peer_advisor_manager_required, peer_advisor_required
-from boac.api.errors import ResourceNotFoundError
+from boac.api.errors import BadRequestError, ForbiddenRequestError, ResourceNotFoundError
 from boac.api.util import authorized_users_api_feed
 from boac.externals import data_loch
 from boac.lib.http import tolerant_jsonify
 from boac.lib.util import to_bool_or_none
+from boac.merged.user_session import UserSession
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.note import Note
 from boac.models.peer_advising_department import PeerAdvisingDepartment
@@ -49,6 +50,16 @@ def create_peer_advisor():
     params = request.get_json()
     peer_advising_department_id = params.get('peerAdvisingDepartmentId')
     uid = params.get('uid')
+    if not uid:
+        raise BadRequestError('Required parameters are missing.')
+    # A manager may enroll new accounts, or accounts that are already peer advisors in this department. Any other existing account
+    # (an admin, an advisor, a blocked user, a member of another peer department) belongs to someone else to manage.
+    existing_user = AuthorizedUser.find_by_uid(uid, ignore_deleted=False)
+    if existing_user and (
+        _is_protected_account(existing_user)
+        or _has_peer_advising_membership_outside(existing_user.id, peer_advising_department_id)
+    ):
+        raise ForbiddenRequestError('Sorry, this account cannot be added as a peer advisor.')
     peer_advisor = AuthorizedUser.create_or_restore(
         uid,
         automate_degree_progress_permission=False,
@@ -62,6 +73,7 @@ def create_peer_advisor():
         peer_advising_department_id=peer_advising_department_id,
         role_type='peer_advisor',
     )
+    UserSession.flush_cached_user_session(peer_advisor.id)
     api_json = authorized_users_api_feed([peer_advisor])[0]
     return tolerant_jsonify(api_json)
 
@@ -133,12 +145,23 @@ def delete_peer_advisor(peer_advising_department_id, peer_advisor_user_id):
             peer_advisor_manager_user_id=current_user.get_id(),
             peer_advisor_user_id=int(peer_advisor_user_id),
     ):
+        peer_advisor_user_id = int(peer_advisor_user_id)
+        uid = AuthorizedUser.get_uid_per_id(peer_advisor_user_id)
+        if not uid:
+            raise ResourceNotFoundError('User not found.')
         PeerAdvisingDepartmentMember.delete_membership(
-            authorized_user_id=int(peer_advisor_user_id),
+            authorized_user_id=peer_advisor_user_id,
             peer_advising_department_id=peer_advising_department_id,
         )
-        uid = AuthorizedUser.get_uid_per_id(peer_advisor_user_id)
-        AuthorizedUser.delete(uid)
+        # Removing a peer advisor ends their peer advising membership. The BOA account itself is deleted only when peer advising
+        # was all it was used for; an admin, an advisor or a member of another peer department keeps their account.
+        user = AuthorizedUser.find_by_id(peer_advisor_user_id)
+        has_other_roles = user.is_admin or user.department_memberships or PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(
+            authorized_user_id=peer_advisor_user_id,
+        )
+        if not has_other_roles:
+            AuthorizedUser.delete(uid)
+        UserSession.flush_cached_user_session(peer_advisor_user_id)
         return tolerant_jsonify({'message': f'Peer Advisor UID {uid} deleted'}), 200
     else:
         return app.login_manager.unauthorized()
@@ -154,16 +177,36 @@ def restore_peer_advisor(peer_advising_department_id, peer_advisor_user_id):
         peer_advisor_manager_user_id=current_user.get_id(),
         peer_advisor_user_id=peer_advisor_user_id,
     ):
+        user = AuthorizedUser.find_by_id(peer_advisor_user_id, include_deleted=True)
+        if not user:
+            raise ResourceNotFoundError('User not found.')
+        # Restoring must not undo a block or an elevation that someone else put on the account.
+        if _is_protected_account(user):
+            raise ForbiddenRequestError('Sorry, this account cannot be restored as a peer advisor.')
         PeerAdvisingDepartmentMember.restore_membership(
             authorized_user_id=peer_advisor_user_id,
             peer_advising_department_id=peer_advising_department_id,
         )
-        uid = AuthorizedUser.get_uid_per_id(peer_advisor_user_id, include_deleted=True)
         AuthorizedUser.create_or_restore(
             created_by=current_user.get_id(),
-            is_blocked=False,
-            uid=uid,
+            uid=user.uid,
         )
+        UserSession.flush_cached_user_session(peer_advisor_user_id)
         return tolerant_jsonify({})
     else:
         return app.login_manager.unauthorized()
+
+
+def _has_peer_advising_membership_outside(user_id, peer_advising_department_id):
+    # Memberships other than a peer advisor role in the given department, such as a manager role or another department.
+    memberships = PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(authorized_user_id=user_id)
+    return any(
+        str(m['peer_advising_department_id']) != str(peer_advising_department_id) or m['role_type'] != 'peer_advisor'
+        for m in memberships
+    )
+
+
+def _is_protected_account(user):
+    # Accounts that peer advisor managers have no authority over: admins, blocked users, and anyone holding a university
+    # department role or a degree progress permission.
+    return bool(user.is_admin or user.is_blocked or user.degree_progress_permission or user.department_memberships)

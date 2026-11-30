@@ -451,6 +451,48 @@ class TestCohortById:
             assert e['eventType'] == 'added'
 
 
+class TestAdmittedStudentsCohortAccess:
+    """A saved admitted-students cohort is CE3 data, whoever owns it."""
+
+    @classmethod
+    def _admit_cohort_id(cls):
+        return next(c.id for c in CohortFilter.query.all() if c.domain == 'admitted_students')
+
+    def test_ce3_advisor_can_read(self, client, fake_auth):
+        """Control: CE3 advisors can still open admitted-students cohorts."""
+        fake_auth.login(ce3_advisor_uid)
+        response = client.get(f'/api/cohort/{self._admit_cohort_id()}?includeStudents=true')
+        assert response.status_code == 200
+        assert len(response.json['students'])
+
+    def test_non_ce3_advisor_cannot_read_by_id(self, client, fake_auth):
+        """An advisor outside CE3 gets 404, and no admit records, for the cohort ID."""
+        fake_auth.login(asc_advisor_uid)
+        response = client.get(f'/api/cohort/{self._admit_cohort_id()}?includeStudents=true')
+        assert response.status_code == 404
+        assert 'students' not in response.json
+
+    def test_non_ce3_advisor_cannot_read_alerts(self, client, fake_auth):
+        """The students-with-alerts view applies the same check."""
+        fake_auth.login(asc_advisor_uid)
+        assert client.get(f'/api/cohort/{self._admit_cohort_id()}/students_with_alerts').status_code == 404
+
+    def test_non_ce3_advisor_cannot_read_events(self, client, fake_auth):
+        """The history view applies the same check."""
+        fake_auth.login(asc_advisor_uid)
+        api_cohort_events(client, self._admit_cohort_id(), expected_status_code=404)
+
+    def test_non_ce3_advisor_cannot_download_csv(self, client, fake_auth):
+        """The CSV download applies the same check."""
+        fake_auth.login(asc_advisor_uid)
+        response = client.post(
+            '/api/cohort_csv/download',
+            content_type='application/json',
+            data=json.dumps({'cohortId': self._admit_cohort_id(), 'csvColumnsSelected': []}),
+        )
+        assert response.status_code in (401, 404)
+
+
 class TestCohortsEveryone:
     """Everyone's Cohorts API."""
 

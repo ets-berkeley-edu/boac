@@ -24,7 +24,7 @@ ENHANCEMENTS, OR MODIFICATIONS.
 """
 
 from dateutil.tz import tzutc
-from sqlalchemy import and_
+from sqlalchemy import and_, or_
 
 from boac import db, std_commit
 from boac.lib.util import titleize, utc_now, vacuum_whitespace
@@ -112,6 +112,21 @@ class NoteTemplate(Base):
     @classmethod
     def find_by_id(cls, note_template_id):
         return cls.query.filter(and_(cls.id == note_template_id, cls.deleted_at == None)).first()  # noqa: E711
+
+    @classmethod
+    def get_attachment_ids_available_to_user(cls, attachment_ids, user_id, peer_advising_department_ids=()):
+        # A template attachment may be copied onto a note only by the template's creator, or by members of the template's peer
+        # advising department. Any other ID in the list is simply not returned.
+        ownership_criteria = [cls.creator_id == user_id]
+        if peer_advising_department_ids:
+            ownership_criteria.append(cls.peer_advising_department_id.in_(list(peer_advising_department_ids)))
+        rows = db.session.query(NoteTemplateAttachment.id).join(cls, cls.id == NoteTemplateAttachment.note_template_id).filter(
+            NoteTemplateAttachment.id.in_(attachment_ids),
+            NoteTemplateAttachment.deleted_at == None,  # noqa: E711
+            cls.deleted_at == None,  # noqa: E711
+            or_(*ownership_criteria),
+        )
+        return [row[0] for row in rows]
 
     @classmethod
     def get_templates_created_by(cls, creator_id):

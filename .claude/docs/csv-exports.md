@@ -8,7 +8,7 @@ Related docs: cohort filters and phantom cohorts are in `.claude/docs/cohorts.md
 
 | Method | Route | Decorator | Inline checks |
 |---|---|---|---|
-| POST | `/api/cohort_csv/download` `{cohortId, csvColumnsSelected, termId}` (`download_cohort_csv`) | `@advisor_required` | `can_current_user_view_cohort(owner_uid)`: non-admins can't export an admin-owned cohort (404). Uses the saved `cohort_filters.sids` (`CohortFilter.get_sids`). Domain comes from the saved cohort |
+| POST | `/api/cohort_csv/download` `{cohortId, csvColumnsSelected, termId}` (`download_cohort_csv`) | `@advisor_required` | `can_current_user_view_cohort(cohort)`: non-admins can't export an admin-owned cohort, and users without CE3 access can't export an `admitted_students` cohort (404). Uses the saved `cohort_filters.sids` (`CohortFilter.get_sids`). Domain comes from the saved cohort |
 | POST | `/api/cohort_csv/download_per_filters` `{filters, csvColumnsSelected, domain, termId}` (`download_csv_per_filters`) | `@advisor_required` | 400 if `filters` is missing (or empty in the `default` domain). `is_unauthorized_search(filter_keys)` → 403. `is_unauthorized_domain(domain)` → 404 (400 for an unknown domain). SIDs come from `construct_phantom_cohort(..., include_sids=True)` |
 | POST | `/api/curated_group/<id>/download_csv` `{csvColumnsSelected, termId}` (`curated_group_controller.download_csv`) | `@advisor_required` | 404 if the group doesn't exist. `_can_current_user_view_curated_group()` → 403. Exports every SID in the group (`CuratedGroup.get_all_sids`) |
 
