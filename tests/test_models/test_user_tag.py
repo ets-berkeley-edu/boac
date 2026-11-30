@@ -159,6 +159,29 @@ class TestUserTag:
         assert UserTag.update_flags(user_tag.id, user_id, read_by_user=True) is None
         assert UserTag.update_flags(user_tag.id, user_id, archived_by_user=True) is None
 
+    def test_get_all_for_user_pages(self, note, comment):
+        user_id = _user_id(l_s_advisor_uid)
+        other_note = Note.create(
+            author_uid=admin_uid,
+            author_name='Test Author',
+            author_role='Advisor',
+            author_dept_codes=['COENG'],
+            body='Another note that tags an advisor.',
+            sid='11667051',
+            subject='Paging test',
+        )
+        tags = [
+            UserTag.create(user_id=user_id, object_id=note.id, object_type='note'),
+            UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment'),
+            UserTag.create(user_id=user_id, object_id=other_note.id, object_type='note'),
+        ]
+        newest_first = [t.id for t in reversed(tags)]
+        assert [t.id for t in UserTag.get_all_for_user(user_id, limit=2)] == newest_first[:2]
+        assert [t.id for t in UserTag.get_all_for_user(user_id, limit=2, offset=2)] == newest_first[2:]
+        assert UserTag.get_all_for_user(user_id, limit=2, offset=3) == []
+        assert UserTag.count_for_user(user_id) == 3
+        assert UserTag.count_for_user(user_id, archived=True) == 0
+
     def test_get_unread_count(self, note, comment):
         user_id = _user_id(l_s_advisor_uid)
         own_note = Note.create(

@@ -13,13 +13,13 @@ export function findTaggableUsers(snippet: string, context: TagContext): Promise
   return axios.post(url, {snippet, ...context}).then(response => response.data)
 }
 
-export function getArchivedUserTags() {
-  const url: string = `${utils.apiBaseUrl()}/api/user_tag/archived`
+export function getArchivedUserTags(offset: number = 0, limit: number = 10) {
+  const url: string = `${utils.apiBaseUrl()}/api/user_tag/archived?offset=${offset}&limit=${limit}`
   return axios.get(url).then(response => response.data)
 }
 
-export function listUserTags() {
-  const url: string = `${utils.apiBaseUrl()}/api/user_tag/list`
+export function listUserTags(offset: number = 0, limit: number = 10) {
+  const url: string = `${utils.apiBaseUrl()}/api/user_tag/list?offset=${offset}&limit=${limit}`
   return axios.get(url).then(response => response.data)
 }
 
@@ -35,7 +35,6 @@ export function unarchiveUserTag(userTagId: number) {
   return updateUserTag(userTagId, {archivedByUser: false})
 }
 
-// Sends one or both flags. The response is the updated tag plus myUnreadMessageCount.
 function updateUserTag(userTagId: number, changes: {archivedByUser?: boolean, readByUser?: boolean}) {
   const url: string = `${utils.apiBaseUrl()}/api/user_tag/${userTagId}`
   return axios.patch(url, changes).then(response => response.data)

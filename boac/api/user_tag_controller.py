@@ -40,20 +40,20 @@ from boac.models.note import Note
 from boac.models.user_tag import UserTag
 
 UPDATABLE_FLAGS = {'archivedByUser', 'readByUser'}
+DEFAULT_PAGE_LIMIT = 10
+MAX_PAGE_LIMIT = 100
 
 
 @app.route('/api/user_tag/archived')
 @advisor_or_peer_advisor_required
 def archived_user_tags():
-    user_tags = UserTag.get_all_for_user(current_user.get_id(), archived=True)
-    return tolerant_jsonify({'archived': _build_notifications_feed(user_tags)})
+    return tolerant_jsonify(_get_page_of_user_tags(archived=True, key='archived'))
 
 
 @app.route('/api/user_tag/list')
 @advisor_or_peer_advisor_required
 def list_user_tags():
-    user_tags = UserTag.get_all_for_user(current_user.get_id())
-    return tolerant_jsonify({'notifications': _build_notifications_feed(user_tags)})
+    return tolerant_jsonify(_get_page_of_user_tags(archived=False, key='notifications'))
 
 
 @app.route('/api/user_tag/<user_tag_id>', methods=['PATCH'])
@@ -82,6 +82,28 @@ def update_user_tag(user_tag_id):
     api_json = user_tag.to_api_json()
     api_json['myUnreadMessageCount'] = UserTag.get_unread_count(user_id)
     return tolerant_jsonify(api_json)
+
+
+def _get_page_of_user_tags(archived, key):
+    limit = _get_int_param('limit', DEFAULT_PAGE_LIMIT)
+    offset = _get_int_param('offset', 0)
+    if not 1 <= limit <= MAX_PAGE_LIMIT or offset < 0:
+        raise BadRequestError(f'limit must be 1 to {MAX_PAGE_LIMIT}, and offset must not be negative')
+    user_id = current_user.get_id()
+    user_tags = UserTag.get_all_for_user(user_id, archived=archived, limit=limit, offset=offset)
+    return {
+        key: _build_notifications_feed(user_tags),
+        'totalCount': UserTag.count_for_user(user_id, archived=archived),
+    }
+
+
+def _get_int_param(name, default):
+    value = request.args.get(name)
+    if value is None:
+        return default
+    if not is_int(value):
+        raise BadRequestError(f'{name} must be an integer')
+    return int(value)
 
 
 def _build_notifications_feed(user_tags):
