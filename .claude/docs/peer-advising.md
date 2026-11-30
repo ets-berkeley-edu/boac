@@ -62,11 +62,12 @@ There is **no API or admin UI** for creating a peer advising department.
 - **UI path:** `PeerAdvisorManager.vue`, "Account Management" tab → `PeerAdvisingAccountMgmt.vue` → `PeerAdvisingAddStudent.vue`.
 - **Lookup is a *student* search:** `findStudentsByNameSidOrEmail` → `POST /api/students/find_by_name_sid_or_email`. Active peer advisors are filtered out by `csid`. If the selected student matches a deleted peer advisor, the button changes to "Restore".
 - **Create:** `POST /api/peer_advising/create_peer_advisor` (`@peer_advisor_manager_in_department`, department taken from the POST body).
-  - Calls `AuthorizedUser.create_or_restore(uid, can_access_advising_data=False, can_access_canvas_data=False, degree_progress_permission=None)`, then `create_or_update_membership(role_type='peer_advisor')`.
+  - Refuses (403) an existing account that is an admin, is blocked, holds a degree progress permission or a university department membership, or has a peer advising membership other than `peer_advisor` in this department (`_is_protected_account`, `_has_peer_advising_membership_outside`). New UIDs and already-enrolled peer advisors of this department pass.
+  - Calls `AuthorizedUser.create_or_restore(uid, can_access_advising_data=False, can_access_canvas_data=False, degree_progress_permission=None)`, then `create_or_update_membership(role_type='peer_advisor')`, then flushes the user's cached session.
   - The UID isn't validated against CalNet. CalNet data comes in only when the response is built (`authorized_users_api_feed` → `calnet.get_calnet_users_for_uids`).
 - **List:** `GET /api/peer_advising/department/<id>/<role_type>?includeDeleted=&includeNoteCounts=` (`get_peer_advising_department`). Note counts come from `Note.get_note_counts_per_uid`.
-- **Delete:** `DELETE /api/peer_advising/delete_peer_advisor/<dept_id>/<user_id>` soft-deletes the membership **and** the whole `authorized_users` row (`AuthorizedUser.delete`).
-- **Restore:** `GET /api/peer_advising/restore_peer_advisor/<dept_id>/<user_id>` calls `restore_membership`, then `create_or_restore(is_blocked=False)`.
+- **Delete:** `DELETE /api/peer_advising/delete_peer_advisor/<dept_id>/<user_id>` soft-deletes the membership. It soft-deletes the `authorized_users` row (`AuthorizedUser.delete`) only when the user is not an admin and has no university department membership or other peer advising membership. The cached session is flushed.
+- **Restore:** `GET /api/peer_advising/restore_peer_advisor/<dept_id>/<user_id>` returns 403 for a protected account (same test as Create). Otherwise it calls `restore_membership`, then `create_or_restore(uid)`, which never clears `is_blocked`, then flushes the cached session.
 - **Self-protection:** manager actions go through `is_authorized_peer_advisor_manager(..., peer_advisor_user_id=...)` (`boac/api/auth_utils.py`), which also stops a manager from acting on themselves.
 - **Admin-wide list/CSV:** `POST /api/users/peer_advising` (`@admin_required`, `user_controller.get_peer_advising_users`). The SQL is in `_peer_advising_users_sql()` (`boac/models/authorized_user.py`).
 
@@ -140,7 +141,7 @@ All routes in `boac/api/peer_advising_reports_controller.py` use `@peer_advisor_
 - **"First membership" logic is common.** It appears in `memberships[0]` (`get_peer_advising_note`, `get_notes_for_peer_advisor`, `add_peer_advising_note_comment`), in `get_department_membership_with_role`, and in `PeerAdvisorHome.vue` / `PeerAdvisorSearch.vue`. All of it assumes one peer membership per user.
 - **Two comment paths.** Peer advisors comment through `/api/peer_advising/note/*_comment`; managers and advisors use `/api/note/*_comment`. Peer search reloads comments filtered by `peer_advising_department_id` (`Note.find_peer_notes_and_comments_by_ids`), so a comment stamped with `None` or another department's id won't come back with peer search results.
 - **Topic usage joins on the topic string.** `get_peer_advising_note_topic_usage` matches `note_topics.topic` to `peer_advising_topics.topic`, so renaming a topic orphans its history.
-- **Deleting a peer advisor deletes the user.** `delete_peer_advisor` soft-deletes the `authorized_users` row as well as the membership.
+- **Deleting a peer advisor can delete the user.** `delete_peer_advisor` soft-deletes the `authorized_users` row as well as the membership, unless the user is an admin or still has another role (see above).
 - **Restore is a GET that changes state** (`restore_peer_advisor`).
 - **Enum name mismatch.** The model's ENUM is named `role_types` (`create_type=False`), while the DB type is `role_type_enum`. Keep this in mind when writing raw SQL.
 - **Department migrations aren't safe to re-run.** They start with `DELETE ... WHERE name = ...`. Re-running one after notes exist fails on the `notes_peer_advising_department_id_fkey` FK, and the delete cascades to members.

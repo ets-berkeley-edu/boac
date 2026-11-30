@@ -28,6 +28,7 @@ import pytest
 
 from boac import db, std_commit
 from boac.lib.berkeley import is_peer_advisor, is_peer_advisor_manager
+from boac.lib.util import utc_now
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.peer_advising_department import PeerAdvisingDepartment
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
@@ -39,6 +40,8 @@ ce3_navcal_peer_advisor_manager_uid = '2525'
 ce3_navcal_peer_advisor_uid = '1133400'
 qcadv_advisor_uid = '53791'
 student_uid = '61889'
+admin_uid = '177473'
+coe_director_uid = '9933311'
 
 
 class TestGetBasicStudent:
@@ -130,6 +133,49 @@ class TestCreatePeerAdvisor:
         )
         assert is_peer_advisor(peer_advisor)
 
+    def test_cannot_add_existing_non_peer_accounts(self, client, fake_auth):
+        """A manager can't convert an admin or a department director into a peer advisor."""
+        peer_advising_department = PeerAdvisingDepartment.get_department_by_name('Mechanical Engineering')
+        fake_auth.login(coe_mech_peer_advisor_manager_uid)
+        director = AuthorizedUser.find_by_uid(coe_director_uid)
+        assert director.degree_progress_permission
+        for uid in (admin_uid, coe_director_uid, qcadv_advisor_uid):
+            self._api_create_peer_advisor(
+                client,
+                expected_status_code=403,
+                peer_advising_department_id=peer_advising_department.id,
+                uid=uid,
+            )
+        # The director's account is untouched.
+        director = AuthorizedUser.find_by_uid(coe_director_uid)
+        assert director.degree_progress_permission == 'read_write'
+        assert not PeerAdvisingDepartmentMember.is_user_in_peer_advising_department(director.id, peer_advising_department.id)
+
+    def test_cannot_add_peer_advisor_of_another_department(self, client, fake_auth):
+        """A manager can't take over a peer advisor who belongs to a different department."""
+        peer_advising_department = PeerAdvisingDepartment.get_department_by_name('Mechanical Engineering')
+        fake_auth.login(coe_mech_peer_advisor_manager_uid)
+        self._api_create_peer_advisor(
+            client,
+            expected_status_code=403,
+            peer_advising_department_id=peer_advising_department.id,
+            uid=ce3_navcal_peer_advisor_uid,
+        )
+
+    def test_cannot_add_blocked_user(self, client, fake_auth):
+        """A blocked user yields a clean refusal, not a server error."""
+        user = AuthorizedUser.find_by_uid(qcadv_advisor_uid)
+        user.is_blocked = True
+        std_commit(allow_test_environment=True)
+        peer_advising_department = PeerAdvisingDepartment.get_department_by_name('Mechanical Engineering')
+        fake_auth.login(coe_mech_peer_advisor_manager_uid)
+        self._api_create_peer_advisor(
+            client,
+            expected_status_code=403,
+            peer_advising_department_id=peer_advising_department.id,
+            uid=qcadv_advisor_uid,
+        )
+
 
 @pytest.mark.usefixtures('db_session')
 class TestPeerAdvisingUsersByStatus:
@@ -217,6 +263,7 @@ class TestDeleteAndRestore:
         # Get Peer Advising department ID
         memberships = PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(cls.ce3_navcal_peer_advisor_user_id)
         cls.ce3_navcal_peer_advising_dept_id = memberships[0]['peer_advising_department_id']
+        cls.coe_mech_peer_advising_dept_id = PeerAdvisingDepartment.get_department_by_name('Mechanical Engineering').id
 
     @classmethod
     def _api_delete_peer_advisor(cls, client, peer_advising_department_id, user_id, expected_status_code=200):
@@ -285,3 +332,71 @@ class TestDeleteAndRestore:
         membership = peer_advising_memberships[0]
         assert membership['authorized_user_id'] == peer_advisor_user_id
         assert membership['peer_advising_department_id'] == self.ce3_navcal_peer_advising_dept_id
+
+    def test_manager_cannot_delete_admin(self, client, fake_auth):
+        """A manager can't remove an admin account, even one that holds a peer advising membership."""
+        admin_user_id = AuthorizedUser.get_id_per_uid(admin_uid)
+        PeerAdvisingDepartmentMember.create_or_update_membership(
+            authorized_user_id=admin_user_id,
+            peer_advising_department_id=self.coe_mech_peer_advising_dept_id,
+            role_type='peer_advisor',
+        )
+        fake_auth.login(coe_mech_peer_advisor_manager_uid)
+        self._api_delete_peer_advisor(
+            client,
+            peer_advising_department_id=self.coe_mech_peer_advising_dept_id,
+            user_id=admin_user_id,
+        )
+        # Only the membership is removed. The account survives.
+        assert AuthorizedUser.find_by_uid(admin_uid)
+        assert not PeerAdvisingDepartmentMember.is_user_in_peer_advising_department(admin_user_id, self.coe_mech_peer_advising_dept_id)
+
+    def test_delete_keeps_account_with_other_peer_membership(self, client, fake_auth):
+        """A user who is a peer advisor elsewhere keeps their account when removed from one department."""
+        user_id = self.ce3_navcal_peer_advisor_user_id
+        PeerAdvisingDepartmentMember.create_or_update_membership(
+            authorized_user_id=user_id,
+            peer_advising_department_id=self.coe_mech_peer_advising_dept_id,
+            role_type='peer_advisor',
+        )
+        fake_auth.login(coe_mech_peer_advisor_manager_uid)
+        self._api_delete_peer_advisor(
+            client,
+            peer_advising_department_id=self.coe_mech_peer_advising_dept_id,
+            user_id=user_id,
+        )
+        assert AuthorizedUser.find_by_uid(ce3_navcal_peer_advisor_uid)
+        remaining = PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(user_id)
+        assert [m['peer_advising_department_id'] for m in remaining] == [self.ce3_navcal_peer_advising_dept_id]
+
+    def test_delete_soft_deletes_account_with_no_other_roles(self, client, fake_auth):
+        """A user whose only role was peer advisor loses the account too."""
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        self._api_delete_peer_advisor(
+            client,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_dept_id,
+            user_id=self.ce3_navcal_peer_advisor_user_id,
+        )
+        assert AuthorizedUser.find_by_uid(ce3_navcal_peer_advisor_uid) is None
+
+    def test_restore_does_not_clear_block(self, client, fake_auth):
+        """A block set by an admin survives a manager's restore request."""
+        user_id = self.ce3_navcal_peer_advisor_user_id
+        user = AuthorizedUser.find_by_id(user_id)
+        PeerAdvisingDepartmentMember.delete_membership(
+            authorized_user_id=user_id,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_dept_id,
+        )
+        user.is_blocked = True
+        user.deleted_at = utc_now()
+        std_commit(allow_test_environment=True)
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        self._api_restore_peer_advisor(
+            client,
+            expected_status_code=403,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_dept_id,
+            user_id=user_id,
+        )
+        blocked_user = AuthorizedUser.find_by_uid(ce3_navcal_peer_advisor_uid, ignore_deleted=False)
+        assert blocked_user.is_blocked is True
+        assert blocked_user.deleted_at is not None

@@ -59,6 +59,7 @@ from boac.models.degree_progress_course import ACCENT_COLOR_CODES
 from boac.models.json_cache import stow
 from boac.models.note import Note, note_contact_type_enum
 from boac.models.note_read import NoteRead
+from boac.models.note_template import NoteTemplate
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
 from boac.models.university_dept import UniversityDept
 from boac.models.user_login import UserLogin
@@ -165,8 +166,12 @@ def authorized_users_api_feed(users, sort_by='lastName', sort_descending=False):
     return sorted(profiles, key=lambda p: (p.get(sort_by) is None, p.get(sort_by)), reverse=sort_descending)
 
 
-def can_current_user_view_cohort(cohort_owner_uid):
+def can_current_user_view_cohort(cohort):
+    # Admitted-students cohorts hold CE3-restricted admissions data, so they require the same access as the admit endpoints.
+    if cohort.domain == 'admitted_students' and not can_access_admitted_students(current_user):
+        return False
     # Admin users can view all cohorts. Non-admin can view all except cohorts owned by Admins.
+    cohort_owner_uid = AuthorizedUser.get_uid_per_id(cohort.owner_id)
     return not cohort_owner_uid or current_user.is_admin or not AuthorizedUser.is_admin_user(cohort_owner_uid)
 
 
@@ -535,7 +540,25 @@ def get_note_attachments_from_http_post(tolerate_none=False):
 
 def get_template_attachment_ids_from_http_post():
     ids = request.form.get('templateAttachmentIds', [])
-    return ids if isinstance(ids, list) else list(filter(None, str(ids).split(',')))
+    ids = ids if isinstance(ids, list) else list(filter(None, str(ids).split(',')))
+    if not ids:
+        return []
+    if not all(is_int(id_) for id_ in ids):
+        raise BadRequestError('Invalid template attachment ID')
+    ids = [int(id_) for id_ in ids]
+    # The client names template attachments by ID, so confirm each one belongs to a template this user may draw from.
+    peer_advising_department_ids = [
+        m['peer_advising_department_id']
+        for m in PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(current_user.get_id())
+    ]
+    available_ids = NoteTemplate.get_attachment_ids_available_to_user(
+        attachment_ids=ids,
+        peer_advising_department_ids=peer_advising_department_ids,
+        user_id=current_user.get_id(),
+    )
+    if set(ids) - set(available_ids):
+        raise ResourceNotFoundError('Template attachment not found')
+    return ids
 
 
 def get_note_topics_from_http_post():

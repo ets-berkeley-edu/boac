@@ -46,7 +46,6 @@ from boac.merged.calnet import get_calnet_user_for_uid
 from boac.merged.cohort_filter_options import PROTECTED_COHORT_FILTERS_COENG, PROTECTED_COHORT_FILTERS_UWASC
 from boac.merged.student import get_student_profile_summaries
 from boac.merged.student import get_student_query_scope as get_query_scope
-from boac.models.authorized_user import AuthorizedUser
 from boac.models.cohort_filter import CohortFilter
 from boac.models.cohort_filter_event import CohortFilterEvent
 from boac.models.university_dept import UniversityDept
@@ -88,8 +87,7 @@ def students_with_alerts(cohort_id):
     cohort = CohortFilter.find_by_id(cohort_id)
     benchmark('fetched cohort')
     if cohort:
-        cohort_owner_uid = AuthorizedUser.get_uid_per_id(cohort.owner_id)
-        if can_current_user_view_cohort(cohort_owner_uid):
+        if can_current_user_view_cohort(cohort):
             cohort = cohort.to_api_json(
                 include_alerts_for_user_id=current_user.get_id(),
                 include_students=False,
@@ -131,8 +129,7 @@ def get_cohort(cohort_id):
     benchmark('begin cohort filter query')
     cohort = CohortFilter.find_by_id(int(cohort_id))
     if cohort:
-        cohort_owner_uid = AuthorizedUser.get_uid_per_id(cohort.owner_id)
-        if can_current_user_view_cohort(cohort_owner_uid):
+        if can_current_user_view_cohort(cohort):
             cohort = cohort.to_api_json(
                 include_alerts_for_user_id=current_user.get_id(),
                 include_profiles=True,
@@ -156,8 +153,7 @@ def get_cohort(cohort_id):
 def get_cohort_events(cohort_id):
     cohort = CohortFilter.find_by_id(cohort_id)
     if cohort:
-        cohort_owner_uid = AuthorizedUser.get_uid_per_id(cohort.owner_id)
-        if not can_current_user_view_cohort(cohort_owner_uid):
+        if not can_current_user_view_cohort(cohort):
             raise ResourceNotFoundError(f'No cohort found with identifier: {cohort_id}')
         if cohort.domain != 'default':
             raise BadRequestError(f"Cohort events are not supported for domain '{cohort.domain}'")

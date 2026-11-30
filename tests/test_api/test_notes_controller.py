@@ -30,6 +30,7 @@ from urllib.parse import quote
 import pytest
 from flask_login import logout_user
 
+from boac import std_commit
 from boac.lib.util import localize_datetime, utc_now
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.cohort_filter import CohortFilter
@@ -354,6 +355,7 @@ class TestCreateNote:
     def test_create_note_with_attachments(self, app, client, fake_auth, mock_note_template):
         """Create a note, with two attachments."""
         fake_auth.login(coe_advisor_uid)
+        _give_template_to_user(mock_note_template, coe_advisor_uid)
         draft_note = _api_create_draft_note(client=client)
         base_dir = app.config['BASE_DIR']
 
@@ -465,6 +467,7 @@ class TestBatchNoteCreation:
         assert expected_sid_in_cohort not in self.sids
         assert expected_sid_in_cohort in sids_in_cohorts
 
+        _give_template_to_user(mock_note_template, coe_advisor_uid)
         # List above has duplicates - verify that it is de-duped.
         distinct_sids = set(self.sids + sids_in_curated_groups + sids_in_cohorts)
         topics = ['Slanted', 'Enchanted']
@@ -1661,6 +1664,12 @@ def _api_create_draft_note(client, expected_status_code=200, sid=None):
     )
     assert response.status_code == expected_status_code
     return response.json
+
+
+def _give_template_to_user(note_template, uid):
+    # A note can only draw on its author's own template attachments, so make the logged-in advisor the template's creator.
+    note_template.creator_id = AuthorizedUser.get_id_per_uid(uid)
+    std_commit(allow_test_environment=True)
 
 
 def _api_update_note(

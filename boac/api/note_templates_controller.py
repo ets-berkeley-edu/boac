@@ -33,6 +33,7 @@ from boac.api.util import get_note_attachments_from_http_post, get_note_topics_f
 from boac.lib.berkeley import dept_codes_where_advising
 from boac.lib.http import tolerant_jsonify
 from boac.lib.util import process_input_from_rich_text_editor, to_bool_or_none
+from boac.merged.advising_note import get_author_uid
 from boac.models.note import Note
 from boac.models.note_template import NoteTemplate
 
@@ -50,6 +51,10 @@ def create_note_template():
         raise ForbiddenRequestError('Sorry, only advisors can create advising note templates')
 
     note = Note.find_by_id(note_id)
+    # Templates copy a note's body and attachments, so only the note's author may make one. Answer 404 rather than 403 so that
+    # note IDs can't be probed. Private and draft notes by other users are covered by the same check.
+    if not note or get_author_uid(note) != current_user.uid:
+        raise ResourceNotFoundError('Note not found')
     note_template = NoteTemplate.create(
         attachments=note.attachments,
         body=note.body,

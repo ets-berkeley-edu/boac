@@ -9,6 +9,8 @@ Cohorts have a `domain` field (either `'default'` or `'admitted_students'`) that
 - **`default`** — active enrolled students. Available to all authenticated users.
 - **`admitted_students`** — prospective students who have been admitted but not yet enrolled. Available only to admins and users in the ZCEEE department.
 
+An `admitted_students` cohort is readable only by users who pass `can_access_admitted_students`, whoever owns it. `can_current_user_view_cohort(cohort)` (`boac/api/util.py`) enforces that, plus the rule that non-admins can't view admin-owned cohorts. `get_cohort`, `students_with_alerts`, `get_cohort_events` and the cohort CSV download return 404 when it fails.
+
 The domain also controls which query path runs in `CohortFilter.to_api_json()`: either `_query_students()` (joins against SIS/enrollment data) or `_query_admitted_students()` (joins against admit data).
 
 ## Database schema

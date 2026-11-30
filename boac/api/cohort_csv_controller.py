@@ -33,7 +33,6 @@ from boac.api.util import can_current_user_view_cohort, construct_phantom_cohort
 from boac.lib.util import get as get_param
 from boac.lib.util import get_benchmarker
 from boac.merged.sis_terms import current_term_id
-from boac.models.authorized_user import AuthorizedUser
 from boac.models.cohort_filter import CohortFilter
 
 
@@ -45,8 +44,7 @@ def download_cohort_csv():
     params = request.get_json()
     cohort_id = int(get_param(params, 'cohortId'))
     cohort = CohortFilter.find_by_id(cohort_id)
-    cohort_owner_uid = AuthorizedUser.get_uid_per_id(cohort.owner_id)
-    if cohort and can_current_user_view_cohort(cohort_owner_uid):
+    if cohort and can_current_user_view_cohort(cohort):
         sids = CohortFilter.get_sids(cohort.id)
         if len(sids) > app.config['COHORT_CSV_MAXIMUM_POPULATION']:
             raise BadRequestError(f"CSV maximum of {app.config['COHORT_CSV_MAXIMUM_POPULATION']} rows exceeded")
