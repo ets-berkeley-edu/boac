@@ -48,6 +48,8 @@
             :show-advising-note-best-practices="true"
             :tagged-users="{}"
             :user-tag-context="userTagContext"
+            :invalid-user-tags="invalidUserTags"
+            @update:invalid-user-tags="noteStore.setInvalidUserTags"
           />
           <AdvisingNoteTopics
             v-if="topics.length"
@@ -139,7 +141,8 @@ const studentMajors = computed(() => student.value?.majors || [])
 const studentMajorsLabel = computed(() => studentMajors.value.length ? studentMajors.value.join(', ') : 'No major declared')
 const studentName = computed(() => `${get(student.value, 'firstName')} ${get(student.value, 'lastName')}`)
 const topics = ref<NoteTopic[]>([])
-const {isSaving, model} = storeToRefs(noteStore)
+// invalidUserTags lives in the store, which CreateNoteFooter also reads, so Save is blocked while a tag would be rejected.
+const {invalidUserTags, isSaving, model} = storeToRefs(noteStore)
 
 // Peer advising notes are scoped to the author's peer advising department when offering users to tag.
 const userTagContext = computed<TagContext>(() => ({peerAdvisingDepartmentId: props.peerAdvisingDepartmentId}))

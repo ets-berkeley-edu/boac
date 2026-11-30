@@ -72,9 +72,10 @@ Shared pieces (`src/layouts/shared/`, `src/components/`):
 |---|---|
 | `currentUser.isAuthenticated` is false | `router.push('/?m=Your session has expired')` |
 | status 404 | `router.push('/404')` |
-| anything else, not cancelled, URL not in `SKIP_REDIRECT_ON_ERROR` | `router.push('/error')` with query `c` (error class), `m` (message), `s` (status), `t` (status text) |
+| anything else, not cancelled, URL not in `SKIP_REDIRECT_ON_ERROR`, and not a 400 whose body has `invalidTags` | `router.push('/error')` with query `c` (error class), `m` (message), `s` (status), `t` (status text) |
 
-- A 403 from a signed-in user therefore lands on `/error`. `SKIP_REDIRECT_ON_ERROR` (user create/update, create peer advisor, and the taggable-user lookup) lets those forms show their own errors, and keeps a failed lookup while typing from navigating away from an unsaved note.
+- A 403 from a signed-in user therefore lands on `/error`. `SKIP_REDIRECT_ON_ERROR` (user create/update, create peer advisor, the taggable-user lookup, and the tag check) lets those forms show their own errors, and keeps a failed lookup while typing from navigating away from an unsaved note.
+- A note or comment save rejected for its tags (400 with `invalidTags`) also stays put, so the editor can show which tags to remove. See "Tag warning in the editor" in `.claude/docs/notes-and-search.md`.
 - The promise is still rejected, so a caller's `.catch` runs after the redirect starts.
 - `appErrorHandler` (uncaught component errors) logs the message and stack to the console and calls `setApplicationState(500, ...)`. No component reads `applicationState`.
 

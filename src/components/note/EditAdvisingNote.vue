@@ -73,6 +73,8 @@
         :show-advising-note-best-practices="true"
         :tagged-users="model.taggedUsers"
         :user-tag-context="userTagContext"
+        :invalid-user-tags="invalidUserTags"
+        @update:invalid-user-tags="noteStore.setInvalidUserTags"
       />
     </div>
     <AdvisingNoteTopics
@@ -118,7 +120,7 @@
           id="save-note-button"
           :action="() => save(false)"
           :aria-label="model.isDraft ? 'Publish Note' : 'Save Note'"
-          :disabled="!noteStore.recipients.sids.length || isSaving || boaSessionExpired || (model.peerAdvisingDepartmentId ? (!stripHtmlAndTrim(model.body) && !model.topics.length) : !trim(model.subject))"
+          :disabled="!noteStore.recipients.sids.length || isSaving || boaSessionExpired || invalidUserTags.length > 0 || (model.peerAdvisingDepartmentId ? (!stripHtmlAndTrim(model.body) && !model.topics.length) : !trim(model.subject))"
           :in-progress="isPublishingNote"
           :text="model.isDraft ? 'Publish Note' : 'Save'"
         />
@@ -169,6 +171,7 @@ import ProgressButton from '@/components/util/ProgressButton'
 import RichTextEditor from '@/components/util/RichTextEditor'
 import SessionExpired from '@/components/note/SessionExpired'
 import {alertScreenReader, putFocusNextTick, stripHtmlAndTrim} from '@/lib/utils'
+import {getInvalidUserTagsFromError} from '@/lib/user-tags'
 import {
   exitSession,
   isAutoSaveMode,
@@ -216,7 +219,9 @@ const isAutoSaveAlertPaused = ref(false)
 const isPauseButtonFocused = ref(false)
 const showDraftSavedBadge = ref(false)
 const topics = ref([])
-const {boaSessionExpired, isSaving, mode, model} = storeToRefs(noteStore)
+// While invalidUserTags isn't empty, Publish and Save are disabled; the warning under the editor says which tags to remove.
+// Update Draft stays enabled, since drafts record no tags.
+const {boaSessionExpired, invalidUserTags, isSaving, mode, model} = storeToRefs(noteStore)
 
 // Tells the tag autocomplete who can see this note, so only eligible users are offered. Computed so that
 // privacy changes take effect while the editor is open.
@@ -327,6 +332,11 @@ const onInput = event => {
 }
 
 const save = isDraft => {
+  // Enter in the subject field submits the form without the button, so check here too. Drafts record no tags.
+  if (!isDraft && invalidUserTags.value.length) {
+    alertScreenReader('Remove the tags listed below the note details before saving.')
+    return
+  }
   const ifAuthenticated = () => {
     async function validate() {
       const valid = await editNoteForm.value.validate()
@@ -356,6 +366,17 @@ const save = isDraft => {
           noteStore.setIsSaving(false)
           alertScreenReader(isDraft ? 'Draft note updated' : 'Note updated')
           exit(false)
+        }).catch(error => {
+          // Any other failure has already sent the user to the error page (axios-utils.ts). A save rejected for its
+          // tags hasn't: show the server's list under the editor and keep editing.
+          isSavingDraft.value = false
+          isPublishingNote.value = false
+          noteStore.setIsSaving(false)
+          const invalidTags = getInvalidUserTagsFromError(error)
+          if (invalidTags) {
+            noteStore.setInvalidUserTags(invalidTags)
+            alertScreenReader('Note not saved. Remove the tags listed below the note details.')
+          }
         })
       } else {
         isSavingDraft.value = false

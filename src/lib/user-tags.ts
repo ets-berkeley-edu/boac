@@ -1,3 +1,5 @@
+import type {InvalidUserTag} from '@/lib/types'
+
 // Shared helpers for user tags (the @ autocomplete in note and comment editors).
 // Note and comment bodies store a tag as plain `@<UID>`. The editor shows it as a mention span with the person's name.
 // toEditorHtml and fromEditorHtml convert between the two; the editor's data processor calls them on every load and save.
@@ -26,6 +28,40 @@ export const USER_TAG_PATTERN = /(?<![\w@/])@(\d+)\b/g
 
 // Label for a tag whose person the backend couldn't find, or whose name is empty. The tag still saves as @<UID>.
 export const UNKNOWN_USER_NAME = 'Unknown user'
+
+// Why a tag isn't allowed, as the warning under the editor words it after the person's name. The keys are the backend's
+// reason codes (boac/merged/user_tag.py); keep the two lists in step.
+const INVALID_USER_TAG_REASONS: {[reason: string]: string} = {
+  batch_note: 'can\'t be tagged in a note sent to more than one student',
+  deleted_user: 'is no longer a BOA user',
+  no_access: 'can\'t read this note',
+  outside_peer_department: 'isn\'t in your peer advising department',
+  private_note: 'can\'t read private notes',
+  self_tag: 'is you; you can\'t tag yourself'
+}
+
+// The text after the name for one rejected tag. An unknown code still gets a sentence, so a new backend rule never
+// leaves the warning blank.
+export function describeInvalidUserTagReason(reason: string): string {
+  return INVALID_USER_TAG_REASONS[reason] || 'can\'t be tagged here'
+}
+
+// The UIDs tagged in a stored body ("@<UID>" text), each once, in the order they first appear. It runs the pattern over
+// the whole body string, as the backend's save check does, so the editor asks about exactly the UIDs a save would judge.
+export function findUserTagUids(body: string | null | undefined): string[] {
+  if (!body || !body.includes('@')) {
+    return []
+  }
+  return Array.from(new Set(Array.from(body.matchAll(USER_TAG_PATTERN), match => match[1])))
+}
+
+// The rejected tags in a failed save's response, or null when the failure was for some other reason. A save the backend
+// refuses because of tags is a 400 with body {message, invalidTags: [{uid, name, reason}]}.
+export function getInvalidUserTagsFromError(error: unknown): InvalidUserTag[] | null {
+  const response = (error as {response?: {status?: number, data?: {invalidTags?: unknown}}})?.response
+  const invalidTags = response?.status === 400 ? response.data?.invalidTags : undefined
+  return Array.isArray(invalidTags) ? invalidTags as InvalidUserTag[] : null
+}
 
 // Builds the mention span the editor's mention plugin reads. The DOM API (not string concatenation) sets the name, so a
 // name containing quotes or angle brackets can't break out of the attribute or the element.

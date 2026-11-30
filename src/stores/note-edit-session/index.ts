@@ -1,7 +1,7 @@
 import type {StoreDefinition} from 'pinia'
 import {cloneDeep, find, isNil, noop, sortBy} from 'lodash'
 import {defineStore} from 'pinia'
-import type {Attachment, NoteEditSessionModel, NoteRecipients, NoteTemplate} from '@/lib/types'
+import type {Attachment, InvalidUserTag, NoteEditSessionModel, NoteRecipients, NoteTemplate} from '@/lib/types'
 import {getDefaultModel, onVisibilityChange} from '@/stores/note-edit-session/note-edit-session-utils'
 
 const VALID_MODES = [
@@ -27,6 +27,9 @@ export const useNoteStore: StoreDefinition = defineStore('note', {
     autoSaveJob: undefined as number | null | undefined,
     boaSessionExpired: false,
     completeSidSet: new Set<string>(),
+    // Tags in the note body the backend would reject. RichTextEditor keeps it current; the footer and inline editor block
+    // Publish while it isn't empty.
+    invalidUserTags: new Array<InvalidUserTag>(),
     isAutoSavingDraftNote: false,
     isCreateNoteModalOpen: false,
     isFocusLockDisabled: false,
@@ -62,6 +65,7 @@ export const useNoteStore: StoreDefinition = defineStore('note', {
         this.autoSaveJob = null
       }
       this.completeSidSet = new Set()
+      this.invalidUserTags = []
       this.isCreateNoteModalOpen = false
       this.isSaving = false
       this.isSecondModalOpen = false
@@ -92,6 +96,7 @@ export const useNoteStore: StoreDefinition = defineStore('note', {
       this.model.topics.splice(this.model.topics.indexOf(topic), 1)
     },
     resetModel() {
+      this.invalidUserTags = []
       this.model = getDefaultModel()
     },
     setAttachments(attachments: Attachment[]) {
@@ -123,6 +128,9 @@ export const useNoteStore: StoreDefinition = defineStore('note', {
     },
     setIsCreateNoteModalOpen(value: boolean) {
       this.isCreateNoteModalOpen = value
+    },
+    setInvalidUserTags(invalidUserTags: InvalidUserTag[]) {
+      this.invalidUserTags = invalidUserTags
     },
     setIsDraft(isDraft: boolean) {
       this.model.isDraft = isDraft
