@@ -89,6 +89,8 @@ const routes:RouteRecordRaw[] = [
       if (currentUser.isAuthenticated) {
         if (isAdvisor(currentUser) || isDirector(currentUser) || currentUser.isAdmin) {
           next()
+        } else if (isPeerAdvisor(currentUser)) {
+          next({path: `/peer_advisor${to.fullPath}`})
         } else {
           next({path: '/404'})
         }

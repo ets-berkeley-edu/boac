@@ -146,6 +146,7 @@ Router guards (`beforeEnter` in `src/router.ts`) send unauthenticated users to l
 - `/analytics/:deptCode`: `isDirector || isAdmin`, matching `admin_or_director_required`.
 - `/admit/students`, `/admit/student/:sid`: admin, or `getDeptCodesPerRoles(user, ['advisor','director']).includes('ZCEEE')`, matching `ce3_required`.
 - Degree routes (`/degrees`, `/degree/:id`, ...): `$_requiresDegreeProgress` checks `currentUser.canReadDegreeProgress`, matching `can_read_degree_progress`.
+- `/messages` (`NotificationDashboard` layout): `isAdvisor || isDirector || isAdmin`. Peer advisors are redirected to `/peer_advisor/messages` instead of `/404`.
 - `/home`, `/profile`, `/error`, `/404`, and any unmatched path (the last `StandardLayout` route group in `src/router.ts`): peer advisors are redirected to `/peer_advisor${fullPath}`.
 
 Component-level flags:
