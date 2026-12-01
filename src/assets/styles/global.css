@@ -725,6 +725,19 @@ table thead th {
   vertical-align: top;
 }
 
+/* A tagged person in a note or comment shown read-only (renderUserTags in src/lib/user-tags.ts). It matches the tag chip
+   in the editor, so a tag looks the same while writing and reading. The leading "@" marks it as a tag without relying on
+   color. #0b61a4 on #e5f1fb is about 5.6:1, above the 4.5:1 AA minimum. */
+.user-tag {
+  background-color: #e5f1fb;
+  border: 1px solid #a9cdea;
+  border-radius: 0.2rem;
+  box-decoration-break: clone;
+  color: #0b61a4;
+  padding: 0 0.1rem;
+  -webkit-box-decoration-break: clone;
+}
+
 @media print {
   html,
   body {

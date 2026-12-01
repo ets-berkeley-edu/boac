@@ -1,8 +1,9 @@
-import type {InvalidUserTag} from '@/lib/types'
+import type {InvalidUserTag, TaggedUsers} from '@/lib/types'
 
 // Shared helpers for user tags (the @ autocomplete in note and comment editors).
 // Note and comment bodies store a tag as plain `@<UID>`. The editor shows it as a mention span with the person's name.
 // toEditorHtml and fromEditorHtml convert between the two; the editor's data processor calls them on every load and save.
+// Read-only views never show the UID: renderUserTags and renderUserTagsAsText swap in "@Name" from the API's taggedUsers.
 
 // Builds the DOM id of one option in the tag dropdown. The dropdown renders it and the editor plugin
 // points aria-activedescendant at it, so both must build the id the same way.
@@ -79,45 +80,38 @@ function buildMentionSpan(doc: Document, uid: string, name: string): HTMLSpanEle
 // undefined means the UID wasn't a tag at all, so its text stays as typed. Link text is converted like any other text,
 // so a tag inside a link shows as a name; a link's URL is an attribute, which the text walk never visits.
 export function toEditorHtml(body: string, nameFor: (uid: string) => string | null | undefined): string {
-  // Fast path: most bodies have no @, so they skip parsing entirely.
-  if (!body || !body.includes('@')) {
+  return replaceUserTags(body, nameFor, (doc, uid, name) => buildMentionSpan(doc, uid, name))
+}
+
+// Converts a stored body to the HTML a read-only view shows: each tag becomes <span class="user-tag">@Name</span>. Only
+// UIDs in taggedUsers are tags; any other "@<digits>" text is left as typed. The name is set as text through the DOM, so
+// a name like "<b>" shows literally instead of becoming markup.
+export function renderUserTags(body: string, taggedUsers?: TaggedUsers | null): string
+export function renderUserTags(body: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined
+export function renderUserTags(body: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined {
+  if (!body || !hasTaggedUsers(taggedUsers)) {
     return body
   }
-  const doc = new DOMParser().parseFromString(body, 'text/html')
-  // Collect the text nodes first. Replacing nodes while the TreeWalker is still walking would disturb it.
-  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
-  const textNodes: Text[] = []
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    textNodes.push(node as Text)
+  return replaceUserTags(body, uid => taggedUserName(taggedUsers, uid), (doc, uid, name) => {
+    const span = doc.createElement('span')
+    span.setAttribute('class', 'user-tag')
+    span.textContent = `@${name}`
+    return span
+  })
+}
+
+// The plain-text counterpart of renderUserTags, for text that is never parsed as HTML: aria-labels, confirmation
+// dialogs that interpolate a body with {{ }}, and the timeline's search index. Each tag becomes "@Name".
+export function renderUserTagsAsText(text: string, taggedUsers?: TaggedUsers | null): string
+export function renderUserTagsAsText(text: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined
+export function renderUserTagsAsText(text: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined {
+  if (!text || !hasTaggedUsers(taggedUsers)) {
+    return text
   }
-  let changed = false
-  for (const textNode of textNodes) {
-    const text = textNode.data
-    const replacements: Node[] = []
-    let lastIndex = 0
-    for (const match of text.matchAll(USER_TAG_PATTERN)) {
-      const uid = match[1]
-      const name = nameFor(uid)
-      if (name === undefined) {
-        // Not a known tag: leave this match in the surrounding text.
-        continue
-      }
-      if (match.index > lastIndex) {
-        replacements.push(doc.createTextNode(text.slice(lastIndex, match.index)))
-      }
-      replacements.push(buildMentionSpan(doc, uid, name || UNKNOWN_USER_NAME))
-      lastIndex = match.index + match[0].length
-    }
-    if (replacements.length) {
-      if (lastIndex < text.length) {
-        replacements.push(doc.createTextNode(text.slice(lastIndex)))
-      }
-      textNode.replaceWith(...replacements)
-      changed = true
-    }
-  }
-  // When nothing became a mention, return the body untouched so parsing can't reformat HTML we never meant to change.
-  return changed ? doc.body.innerHTML : body
+  return text.replace(USER_TAG_PATTERN, (match, uid) => {
+    const name = taggedUserName(taggedUsers, uid)
+    return name === undefined ? match : `@${name || UNKNOWN_USER_NAME}`
+  })
 }
 
 // Converts the editor's HTML (tags as mention spans) back to the stored form (tags as @<UID>). A span without a
@@ -159,4 +153,65 @@ function adjacentText(node: Node, direction: 'previous' | 'next'): string {
     sibling = step(sibling)
   }
   return sibling?.nodeType === Node.TEXT_NODE ? (sibling as Text).data : ''
+}
+
+// The name to show for a UID: the person's name, null when the API found none, or undefined when the UID isn't a tag.
+// An empty name counts as unknown, so the tag reads "@Unknown user" rather than a bare "@".
+function taggedUserName(taggedUsers: TaggedUsers | null | undefined, uid: string): string | null | undefined {
+  if (!taggedUsers || !Object.prototype.hasOwnProperty.call(taggedUsers, uid)) {
+    return undefined
+  }
+  return taggedUsers[uid]?.name || null
+}
+
+function hasTaggedUsers(taggedUsers: TaggedUsers | null | undefined): taggedUsers is TaggedUsers {
+  return !!taggedUsers && Object.keys(taggedUsers).length > 0
+}
+
+// Walks the text of an HTML body and swaps each tag for the node `buildNode` makes. It works on text nodes only, so
+// attribute values (a link's URL) are never touched, and the HTML is returned unchanged when nothing was swapped.
+function replaceUserTags(
+  body: string,
+  nameFor: (uid: string) => string | null | undefined,
+  buildNode: (doc: Document, uid: string, name: string) => Node
+): string {
+  // Fast path: most bodies have no @, so they skip parsing entirely.
+  if (!body || !body.includes('@')) {
+    return body
+  }
+  const doc = new DOMParser().parseFromString(body, 'text/html')
+  // Collect the text nodes first. Replacing nodes while the TreeWalker is still walking would disturb it.
+  const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
+  const textNodes: Text[] = []
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    textNodes.push(node as Text)
+  }
+  let changed = false
+  for (const textNode of textNodes) {
+    const text = textNode.data
+    const replacements: Node[] = []
+    let lastIndex = 0
+    for (const match of text.matchAll(USER_TAG_PATTERN)) {
+      const uid = match[1]
+      const name = nameFor(uid)
+      if (name === undefined) {
+        // Not a known tag: leave this match in the surrounding text.
+        continue
+      }
+      if (match.index > lastIndex) {
+        replacements.push(doc.createTextNode(text.slice(lastIndex, match.index)))
+      }
+      replacements.push(buildNode(doc, uid, name || UNKNOWN_USER_NAME))
+      lastIndex = match.index + match[0].length
+    }
+    if (replacements.length) {
+      if (lastIndex < text.length) {
+        replacements.push(doc.createTextNode(text.slice(lastIndex)))
+      }
+      textNode.replaceWith(...replacements)
+      changed = true
+    }
+  }
+  // When nothing was swapped, return the body untouched so parsing can't reformat HTML we never meant to change.
+  return changed ? doc.body.innerHTML : body
 }

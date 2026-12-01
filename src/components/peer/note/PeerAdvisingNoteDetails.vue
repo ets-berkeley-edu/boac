@@ -2,10 +2,10 @@
   <div>
     <div :class="{'img-blur': currentUser.inDemoMode}">
       <div v-if="note.subject" :id="`note-${note.id}-subject`">{{ note.subject }}</div>
-      <div :id="`note-${note.id}-body`" class="note-body" v-html="note.body" />
+      <div :id="`note-${note.id}-body`" class="note-body" v-html="renderUserTags(note.body, note.taggedUsers)" />
       <div :id="`note-${note.id}-is-open`" class="w-100" :class="{'demo-mode-blur': currentUser.inDemoMode}">
         <div v-if="note.subject && note.body" class="open-note-message-container pt-2">
-          <span :id="`note-${note.id}-message-open`" v-html="note.body" />
+          <span :id="`note-${note.id}-message-open`" v-html="renderUserTags(note.body, note.taggedUsers)" />
         </div>
         <div v-if="note.topics && size(note.topics)" class="mt-5">
           <AdvisingNoteTopics
@@ -57,6 +57,7 @@ import AreYouSureModal from '@/components/util/AreYouSureModal.vue'
 import {addPeerAdvisingAttachments} from '@/api/peer-advising-notes'
 import {alertScreenReader} from '@/lib/utils'
 import {canUserEditNote} from '@/lib/note'
+import {renderUserTags} from '@/lib/user-tags'
 import {removeAttachment} from '@/api/notes'
 import {useContextStore} from '@/stores/context'
 

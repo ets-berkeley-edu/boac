@@ -15,6 +15,7 @@ export type AcademicTimelineMessage = {
   peerAdvisingDepartmentId?: number,
   subcategory?: string,
   subject: string,
+  taggedUsers?: TaggedUsers,
   topics: string[],
   type: string,
   updatedAt?: string
@@ -274,6 +275,7 @@ export type Note = {
   sid: string,
   student: BasicStudent,
   subject: string,
+  taggedUsers?: TaggedUsers,
   topics: string[],
   updatedAt: string
 }

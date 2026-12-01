@@ -22,7 +22,7 @@
         <div
           :id="`${idPrefix}-comment-${comment.id}-text`"
           class="advising-comment-text"
-          v-html="comment.body"
+          v-html="renderUserTags(comment.body, comment.taggedUsers)"
         />
         <AdvisingNoteAttachments
           v-if="size(comment.attachments)"
@@ -121,7 +121,7 @@
     >
       Are you sure you want to delete the comment
       <span v-if="deletingComment">
-        containing text "<span class="font-weight-bold text-medium-emphasis">{{ truncate(stripHtmlAndTrim(deletingComment.body), {separator: ' '}) }}</span>"?</span>
+        containing text "<span class="font-weight-bold text-medium-emphasis">{{ truncate(renderUserTagsAsText(stripHtmlAndTrim(deletingComment.body), deletingComment.taggedUsers), {separator: ' '}) }}</span>"?</span>
     </AreYouSureModal>
   </section>
 </template>
@@ -141,6 +141,7 @@ import {isExternalCommentParent} from '@/lib/comment'
 import {addPeerAdvisingNoteComment, updatePeerAdvisingNoteComment} from '@/api/peer-advising-notes'
 import {alertScreenReader, putFocusNextTick, stripHtmlAndTrim} from '@/lib/utils'
 import {canUserEditNote} from '@/lib/note.js'
+import {renderUserTags, renderUserTagsAsText} from '@/lib/user-tags'
 import {isPeerAdvisor} from '@/lib/boa-user'
 import {useContextStore} from '@/stores/context'
 

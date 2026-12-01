@@ -49,7 +49,7 @@
             <span class="v-btn__overlay" />
             <span
               class="truncate-with-ellipsis"
-              v-html="stripHtmlAndSummarize(note.body || summarizeTopics(note.topics))"
+              v-html="stripHtmlAndSummarize(note.body || summarizeTopics(note.topics), note.taggedUsers)"
             />
             <TimelineMessageIcons v-if="size(note.attachments) || size(note.comments)" :message="note" />
           </button>
@@ -203,7 +203,7 @@
         with subject "<span class="font-weight-bold text-medium-emphasis">{{ get(noteForDelete, 'subject') }}</span>"?
       </span>
       <span v-if="noteForDelete && !get(noteForDelete, 'subject')">
-        containing text "<span class="font-weight-bold text-medium-emphasis">{{ truncate(stripHtmlAndTrim(noteForDelete.body), {separator: ' '}) }}</span>"?</span>
+        containing text "<span class="font-weight-bold text-medium-emphasis">{{ truncate(renderUserTagsAsText(stripHtmlAndTrim(noteForDelete.body), noteForDelete.taggedUsers), {separator: ' '}) }}</span>"?</span>
     </AreYouSureModal>
   </div>
 </template>
@@ -217,6 +217,7 @@ import {useDisplay} from 'vuetify'
 import type {Note} from '@/lib/types'
 import {alertScreenReader, capitalizeAllWords, putFocusNextTick, stripHtmlAndTrim} from '@/lib/utils'
 import {canUserEditNote, stripHtmlAndSummarize, summarizeTopics} from '@/lib/note'
+import {renderUserTagsAsText} from '@/lib/user-tags'
 import {deleteNote} from '@/api/notes'
 import {getPeerAdvisingDepartmentById} from '@/lib/berkeley-department'
 import {isPeerAdvisorManager} from '@/lib/boa-user'
@@ -327,7 +328,7 @@ const getNoteLabel = (note: Note, index: number) => {
   const attachments = note.attachments.length ? `, ${note.attachments.length} attachments` : ''
   const createdDate = `${DateTime.fromISO(note.createdAt).toLocaleString(DateTime.DATE_FULL)}`
   const rowPosition = `${index + 1} of ${size(props.notes)}`
-  return `${rowPosition}, ${getStudentName(note)}. ${truncate(stripHtmlAndSummarize(note.body), {length: 50, separator: ' '})} dated ${createdDate}${attachments}${getNoteAuthorLabel(note)}.`
+  return `${rowPosition}, ${getStudentName(note)}. ${truncate(stripHtmlAndSummarize(note.body, note.taggedUsers), {length: 50, separator: ' '})} dated ${createdDate}${attachments}${getNoteAuthorLabel(note)}.`
 }
 
 const getNotePosition = (index: number) => `${index + 1} of ${size(props.notes) || 'unknown'}`

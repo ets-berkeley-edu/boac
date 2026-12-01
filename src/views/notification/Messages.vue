@@ -101,7 +101,7 @@
                   <div :id="`${notification.objectType}-${notification.id}-body`" class="w-100">
                     <div
                       class="line-clamp-2"
-                      v-html="stripHtmlAndSummarize(get(taggedItem(notification), 'body') || '')"
+                      v-html="stripHtmlAndSummarize(get(taggedItem(notification), 'body') || '', get(taggedItem(notification), 'taggedUsers'))"
                     />
                   </div>
                 </button>
