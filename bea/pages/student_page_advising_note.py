@@ -361,6 +361,13 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
         self.wait_for_textbox_and_send_keys(self.new_comment_text_area_loc(note), comment.body)
         self.save_new_comment(note)
 
+    def add_comment_with_user_tag(self, note, comment, user):
+        app.logger.info(f'Adding comment to note {note.record_id} tagging UID {user.uid}')
+        self.click_add_comment_button(note)
+        self.wait_for_textbox_and_send_keys(self.new_comment_text_area_loc(note), comment.body)
+        self.enter_user_tag(self.new_comment_text_area_loc(note), user)
+        self.save_new_comment(note)
+
     def click_edit_comment_button(self, note, comment):
         app.logger.debug(f'Clicking edit button for comment {comment.comment_id}')
         self.wait_for_element_and_click(self.comment_edit_button_loc(note, comment))
@@ -523,6 +530,14 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
     def click_create_new_note(self):
         app.logger.debug('Clicking the New Note button')
         self.wait_for_element_and_click(self.NEW_NOTE_BUTTON)
+
+    def create_note_with_user_tag(self, note, user, student=None):
+        self.click_create_new_note()
+        self.enter_new_note_subject(note)
+        self.enter_note_body(note)
+        self.enter_user_tag(self.NOTE_BODY_TEXT_AREA, user)
+        self.click_save_new_note()
+        self.set_new_note_id(note, student)
 
     def create_note(self, note, topics, attachments, student=None):
         self.click_create_new_note()

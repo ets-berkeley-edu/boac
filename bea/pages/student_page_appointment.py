@@ -185,6 +185,13 @@ class StudentPageAppointment(StudentPageTimeline, CreateNoteModal):
         self.wait_for_textbox_and_send_keys(self.appt_new_comment_text_area_loc(appt), comment.body)
         self.save_new_appt_comment(appt)
 
+    def add_appt_comment_with_user_tag(self, appt, comment, user):
+        app.logger.info(f'Adding comment to appointment {appt.record_id} tagging UID {user.uid}')
+        self.click_add_appt_comment_button(appt)
+        self.wait_for_textbox_and_send_keys(self.appt_new_comment_text_area_loc(appt), comment.body)
+        self.enter_user_tag(self.appt_new_comment_text_area_loc(appt), user)
+        self.save_new_appt_comment(appt)
+
     def click_edit_appt_comment_button(self, appt, comment):
         app.logger.debug(f'Clicking edit button for appointment comment {comment.comment_id}')
         self.wait_for_element_and_click(self.appt_comment_edit_button_loc(appt, comment))

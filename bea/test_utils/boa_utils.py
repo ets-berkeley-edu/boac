@@ -37,6 +37,7 @@ from bea.models.cohorts_and_groups.filtered_cohort import FilteredCohort
 from bea.models.degree_progress.degree_check_perms import DegreeCheckPerms
 from bea.models.department import Department, PeerAdvisingDepartment
 from bea.models.department_membership import DepartmentMembership
+from bea.models.notes_and_appts.comment import Comment
 from bea.models.notes_and_appts.note import Note
 from bea.models.notes_and_appts.note_attachment import NoteAttachment
 from bea.models.notes_and_appts.note_comment import NoteComment
@@ -44,6 +45,7 @@ from bea.models.notes_and_appts.note_template import NoteTemplate
 from bea.models.notes_and_appts.timeline_record_source import TimelineRecordSource
 from bea.models.student import Student
 from bea.models.user import User
+from bea.models.user_tag import UserTag
 from bea.test_utils import utils
 from boac import db, std_commit
 
@@ -603,7 +605,7 @@ def get_note_comments(note):
 
 
 def get_appt_comments(appt):
-    sql = f"""SELECT c.id, c.body
+    sql = f"""SELECT c.id, c.body, c.author_uid, c.created_at, c.updated_at, cp.parent_type
                FROM comments c
                JOIN comment_parents cp ON c.comment_parent_id = cp.id
               WHERE cp.parent_type = 'appointment'
@@ -613,13 +615,11 @@ def get_appt_comments(appt):
     app.logger.info(sql)
     results = db.session.execute(text(sql))
     std_commit(allow_test_environment=True)
-    return [NoteComment({'comment_id': str(row['id']),
-                         'body': utils.strip_tags_and_whitespace(row['body'])})
-            for row in results.mappings()]
+    return [_comment_from_row(row, appt) for row in results.mappings()]
 
 
 def get_e_form_comments(e_form):
-    sql = f"""SELECT c.id, c.body
+    sql = f"""SELECT c.id, c.body, c.author_uid, c.created_at, c.updated_at, cp.parent_type
                FROM comments c
                JOIN comment_parents cp ON c.comment_parent_id = cp.id
               WHERE cp.parent_type IN ('late_drop_eform', 'cpp_change_eform', 'course_load_eform')
@@ -629,9 +629,20 @@ def get_e_form_comments(e_form):
     app.logger.info(sql)
     results = db.session.execute(text(sql))
     std_commit(allow_test_environment=True)
-    return [NoteComment({'comment_id': str(row['id']),
-                         'body': utils.strip_tags_and_whitespace(row['body'])})
-            for row in results.mappings()]
+    return [_comment_from_row(row, e_form) for row in results.mappings()]
+
+
+def _comment_from_row(row, parent):
+    # Builds a Comment from a comments row joined to its comment_parents row. Only the author's UID is known here.
+    return Comment({
+        'advisor': User({'uid': row['author_uid']}),
+        'body': utils.strip_tags_and_whitespace(row['body']),
+        'comment_id': str(row['id']),
+        'created_date': row['created_at'],
+        'parent': parent,
+        'parent_type': row['parent_type'],
+        'updated_date': row['updated_at'],
+    })
 
 
 def get_notes_by_ids(ids):
@@ -899,6 +910,48 @@ def generate_appt_search_query(appt):
 
 def generate_e_form_search_query(e_form):
     return e_form.form_id or ''
+
+
+# USER TAGS
+
+def delete_user_tags(user):
+    sql = """UPDATE user_tags
+                SET deleted_at = NOW()
+              WHERE deleted_at IS NULL
+                AND user_id = (SELECT id FROM authorized_users WHERE uid = :uid)"""
+    app.logger.info(f'Deleting user tags of UID {user.uid}')
+    db.session.execute(text(sql), {'uid': user.uid})
+    std_commit(allow_test_environment=True)
+
+
+def get_user_tags(user, archived=False):
+    sql = """SELECT ut.id, ut.object_id, ut.object_type, ut.read_by_user, ut.archived_by_user, ut.created_at
+               FROM user_tags ut
+               JOIN authorized_users au ON au.id = ut.user_id
+              WHERE au.uid = :uid
+                AND ut.archived_by_user = :archived
+                AND ut.deleted_at IS NULL
+           ORDER BY ut.created_at DESC, ut.id DESC"""
+    results = db.session.execute(text(sql), {'uid': user.uid, 'archived': archived})
+    std_commit(allow_test_environment=True)
+    return [UserTag({
+        'created_date': row['created_at'],
+        'id': row['id'],
+        'is_archived': row['archived_by_user'],
+        'is_read': row['read_by_user'],
+        'object_id': str(row['object_id']),
+        'object_type': row['object_type'],
+        'tagged_user': user,
+    }) for row in results.mappings()]
+
+
+def set_user_calnet_name(user):
+    sql = "SELECT json->>'name' AS name FROM json_cache WHERE key = :key"
+    row = db.session.execute(text(sql), {'key': f'calnet_user_for_uid_{user.uid}'}).mappings().first()
+    std_commit(allow_test_environment=True)
+    if not row or not row['name']:
+        raise ValueError(f'No cached CalNet name for UID {user.uid}; log the user in first')
+    user.full_name = row['name']
 
 
 # COHORTS

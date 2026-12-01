@@ -28,7 +28,7 @@ import pytest
 from flask import current_app as app
 
 from bea.config.bea_test_config import BEATestConfig
-from bea.models.notes_and_appts.note_comment import NoteComment
+from bea.models.notes_and_appts.comment import Comment
 from bea.test_utils import boa_utils, nessie_timeline_utils, utils
 
 
@@ -55,7 +55,7 @@ class TestEFormMgmt:
 
     app.logger.info(f'Advisor UID {test.advisor.uid}, other advisor UID {other_advisor.uid}, student UID {test_student.uid}')
 
-    comment_1 = NoteComment()
+    comment_1 = Comment()
 
     # COMMENTS
 

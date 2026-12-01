@@ -441,3 +441,7 @@ class BEATestConfig(BEATestBaseConfigs):
         self.set_default_cohort()
         self.set_test_students(count=1, opts={'notes': True})
         nessie_utils.set_student_term_enrollments(self.test_students)
+
+    def user_tagging(self):
+        self.set_base_configs(opts={'include_inactive': True})
+        self.set_test_students(count=app.config['MAX_NOTES_OR_APPTS_STUDENTS_COUNT'], opts={'appts': True, 'e_forms': True})

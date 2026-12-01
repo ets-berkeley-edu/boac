@@ -108,8 +108,6 @@ def _archive(user_tag):
 
 
 def _create_note_tags(count, archived=False):
-    # Tags the COE advisor in that many new notes, for the paging tests. Returns the tags newest first, as the endpoints
-    # list them.
     user_id = _user_id(coe_advisor_uid)
     tags = []
     for _ in range(count):

@@ -162,6 +162,13 @@ class StudentPageEForm(StudentPageTimeline, CreateNoteModal):
         self.wait_for_textbox_and_send_keys(self.e_form_new_comment_text_area_loc(e_form), comment.body)
         self.save_new_e_form_comment(e_form)
 
+    def add_e_form_comment_with_user_tag(self, e_form, comment, user):
+        app.logger.info(f'Adding comment to eForm {e_form.record_id} tagging UID {user.uid}')
+        self.click_add_e_form_comment_button(e_form)
+        self.wait_for_textbox_and_send_keys(self.e_form_new_comment_text_area_loc(e_form), comment.body)
+        self.enter_user_tag(self.e_form_new_comment_text_area_loc(e_form), user)
+        self.save_new_e_form_comment(e_form)
+
     def click_edit_e_form_comment_button(self, e_form, comment):
         app.logger.debug(f'Clicking edit button for eForm comment {comment.comment_id}')
         self.wait_for_element_and_click(self.e_form_comment_edit_button_loc(e_form, comment))

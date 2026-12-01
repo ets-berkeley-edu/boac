@@ -95,6 +95,20 @@ class CreateNoteModal(Page):
     def click_note_body_input(self):
         self.wait_for_element_and_click(self.NOTE_BODY_TEXT_AREA)
 
+    # User tags
+
+    @staticmethod
+    def user_tag_option_loc(user):
+        options = '//ul[@role="listbox"][starts-with(@id, "user-tag-listbox-")]/li[@role="option"]'
+        return By.XPATH, f'{options}[contains(normalize-space(.), "{user.full_name}")]'
+
+    def enter_user_tag(self, textbox_loc, user):
+        # Tags the user at the end of the editor's text. The editor stores a tag only when it is picked from the dropdown,
+        # so typing "@<UID>" would not tag anyone; type "@" and the user's name, then click the matching option.
+        app.logger.info(f'Tagging UID {user.uid} as {user.full_name}')
+        self.type_chars(textbox_loc, f' @{user.full_name}')
+        self.wait_for_element_and_click(self.user_tag_option_loc(user))
+
     def enter_note_body(self, note):
         app.logger.info(f'Entering note body {note.body}')
         self.wait_for_note_body_editor()

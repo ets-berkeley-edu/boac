@@ -55,6 +55,7 @@ from bea.pages.filtered_students_page import FilteredStudentsPage
 from bea.pages.flight_data_recorder_page import FlightDataRecorderPage
 from bea.pages.flight_deck_page import FlightDeckPage
 from bea.pages.homepage import Homepage
+from bea.pages.notification_dashboard_page import NotificationDashboardPage
 from bea.pages.passenger_manifest_page import PassengerManifestPage
 from bea.pages.peer_advisor_manager_page import PeerAdvisorManagerPage
 from bea.pages.peer_advisor_page import PeerAdvisorPage
@@ -130,6 +131,7 @@ def page_objects(request):
     flight_data_recorder_page = FlightDataRecorderPage(driver, headless)
     flight_deck_page = FlightDeckPage(driver, headless)
     homepage = Homepage(driver, headless)
+    notification_dashboard_page = NotificationDashboardPage(driver, headless)
     pam_page = PeerAdvisorManagerPage(driver, headless)
     pax_manifest_page = PassengerManifestPage(driver, headless)
     peer_page = PeerAdvisorPage(driver, headless)
@@ -169,6 +171,7 @@ def page_objects(request):
             setattr(cls.obj, 'flight_data_recorder_page', flight_data_recorder_page)
             setattr(cls.obj, 'flight_deck_page', flight_deck_page)
             setattr(cls.obj, 'homepage', homepage)
+            setattr(cls.obj, 'notification_dashboard_page', notification_dashboard_page)
             setattr(cls.obj, 'pam_page', pam_page)
             setattr(cls.obj, 'pax_manifest_page', pax_manifest_page)
             setattr(cls.obj, 'peer_page', peer_page)

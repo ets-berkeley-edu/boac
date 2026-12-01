@@ -29,7 +29,7 @@ import pytest
 from flask import current_app as app
 
 from bea.config.bea_test_config import BEATestConfig
-from bea.models.notes_and_appts.note_comment import NoteComment
+from bea.models.notes_and_appts.comment import Comment
 from bea.test_utils import boa_utils, nessie_timeline_utils, utils
 from bea.test_utils.nessie_timeline_utils import wait_for_cdc_upsert
 
@@ -57,7 +57,7 @@ class TestApptMgmt:
             test_appt = _appts[0]
             break
 
-    comment_1 = NoteComment()
+    comment_1 = Comment()
 
     # COMMENTS
 
