@@ -6,6 +6,7 @@
   >
     <template #activator="{ props: activatorProps }">
       <v-btn
+        id="message-filters-menu-btn"
         class="opacity-100"
         color="primary"
         density="compact"

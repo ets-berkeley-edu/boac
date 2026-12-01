@@ -31,7 +31,7 @@ import pytest
 from flask import current_app as app
 
 from bea.config.bea_test_config import BEATestConfig
-from bea.models.notes_and_appts.note_comment import NoteComment
+from bea.models.notes_and_appts.comment import Comment
 from bea.models.notes_and_appts.topic import Topics
 from bea.test_utils import boa_utils, nessie_timeline_utils, utils
 
@@ -189,7 +189,7 @@ class TestSearchAppointment:
     def test_add_comment(self, tc):
         # The admin deletes each comment at the end of the previous test case, so log the advisor back in.
         self.homepage.switch_user(test.advisor)
-        comment = NoteComment()
+        comment = Comment()
         comment.body = f"Comment on {tc.appt.source.value['name']} appointment {utils.get_test_identifier()}"
         self.student_page.load_page(tc.student)
         self.student_page.show_appts()
@@ -252,8 +252,8 @@ class TestSearchApptOrder:
     unique_id = str(int(time.time()))
     phrase = f'zephyr quartz {unique_id}'
     tc = test.test_cases[0]
-    exact_comment = NoteComment()
-    loose_comment = NoteComment()
+    exact_comment = Comment()
+    loose_comment = Comment()
 
     # The mixed-results tests use an existing appointment at least two years old. A new comment that copies its search
     # string should outrank it, since the old appointment's ranking is cut by more than half at that age. A new comment
@@ -267,8 +267,8 @@ class TestSearchApptOrder:
         ),
         None,
     )
-    recent_comment = NoteComment()
-    reversed_comment = NoteComment()
+    recent_comment = Comment()
+    reversed_comment = Comment()
 
     def add_comment_and_set_id(self, appt, comment):
         self.student_page.add_appt_comment(appt, comment)

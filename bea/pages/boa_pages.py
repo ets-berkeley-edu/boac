@@ -91,6 +91,8 @@ class BoaPages(CreateNoteModal, SearchForm):
     PAX_MANIFEST_LINK = (By.ID, 'header-menu-passengers')
     PROFILE_LINK = (By.ID, 'header-menu-profile')
     LOG_OUT_LINK = (By.ID, 'header-menu-log-out')
+    MESSAGES_LINK = (By.ID, 'header-menu-messages')
+    MESSAGES_COUNT = (By.XPATH, '(//*[@id="header-menu-messages-count"])[1]')
     STUDENT_NAME_HEADING = (By.ID, 'page-header')
 
     SERVICE_ALERT_BANNER = By.ID, 'service-announcement-banner'
@@ -120,6 +122,17 @@ class BoaPages(CreateNoteModal, SearchForm):
         app.logger.info('Clicking flight deck link in the header')
         self.open_menu()
         self.wait_for_page_and_click(self.FLIGHT_DECK_LINK)
+
+    def click_messages_link(self):
+        app.logger.info('Clicking the messages link in the header')
+        self.open_menu()
+        self.wait_for_page_and_click(self.MESSAGES_LINK)
+
+    def header_unread_messages_count(self):
+        # BOA shows no badge at all when nothing is unread.
+        if self.is_present(self.MESSAGES_COUNT):
+            return int(self.element(self.MESSAGES_COUNT).text.strip())
+        return 0
 
     def click_pam_link(self):
         app.logger.info('Clicking the peer advisor manager link')

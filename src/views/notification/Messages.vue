@@ -153,12 +153,12 @@
         sm="7"
       >
         <section id="message-detail" aria-labelledby="detail-header" class="message-detail pl-md-6">
-          <h2 v-if="!selectedNotification && !isLoading" id="detail-header" class="font-weight-regular text-medium-emphasis">
+          <h2 v-if="!selectedNotification && !isLoading" id="detail-header" class="font-size-20 font-weight-regular text-medium-emphasis">
             No messages {{ size(filteredNotifications) ? 'selected' : '' }}
           </h2>
           <div v-if="selectedMessage">
             <div class="message-title">
-              <h2 id="detail-header">{{ messageTitle(selectedMessage) }}</h2>
+              <h2 id="detail-header" class="font-size-20 ">{{ messageTitle(selectedMessage) }}</h2>
             </div>
             <div class="d-flex align-center">
               <AcademicTimelineCategory
