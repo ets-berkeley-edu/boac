@@ -405,7 +405,7 @@
         with subject "<span class="font-weight-bold text-medium-emphasis">{{ messageForDelete.subject }}</span>"?
       </span>
       <span v-if="messageForDelete && !get(messageForDelete, 'subject')">
-        containing text "<span class="font-weight-bold text-medium-emphasis">{{ truncate(stripHtmlAndTrim(messageForDelete.body), {length: 30}) }}</span>"?</span>
+        containing text "<span class="font-weight-bold text-medium-emphasis">{{ truncate(renderUserTagsAsText(stripHtmlAndTrim(messageForDelete.body), messageForDelete.taggedUsers), {length: 30}) }}</span>"?</span>
     </AreYouSureModal>
   </div>
 </template>
@@ -434,6 +434,7 @@ import EditAdvisingNote from '@/components/note/EditAdvisingNote'
 import TimelineDate from '@/components/student/profile/TimelineDate'
 import {alertScreenReader, decodeStudentUriAnchor, pluralize, putFocusNextTick, stripHtmlAndTrim} from '@/lib/utils'
 import {canUserEditNote, summarizeNoteForAcademicTimeline as getMessageSummary, shouldDisplayUpdatedAt} from '@/lib/note'
+import {renderUserTagsAsText} from '@/lib/user-tags'
 import {deleteNote, getNote, markNoteRead} from '@/api/notes'
 import {dismissStudentAlert} from '@/api/student'
 import {isDirector} from '@/lib/boa-user'
@@ -793,7 +794,8 @@ const refreshSearchIndex = () => {
       advisor.name,
       (map(advisor.departments || [], 'deptName')).join(),
       advisor.email,
-      m.body,
+      // Index tagged people by name, the way the note shows them, rather than by UID.
+      renderUserTagsAsText(m.body, m.taggedUsers),
       m.category,
       m.createdBy,
       m.legacySource,
@@ -830,7 +832,7 @@ const refreshSearchIndex = () => {
       each(m.comments, c => {
         const commentAuthor = c.author || {}
         idx = idx.concat([
-          c.body,
+          renderUserTagsAsText(c.body, c.taggedUsers),
           c.subject,
           commentAuthor.name,
           (map(commentAuthor.departments || [], 'deptName')).join(),

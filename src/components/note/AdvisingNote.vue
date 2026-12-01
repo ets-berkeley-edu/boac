@@ -48,7 +48,7 @@
       :class="{'sr-only': !isOpen}"
     >
       <div v-if="(note.subject || note.isDraft) && note.body" class="open-note-message-container py-3">
-        <span :id="`note-${note.id}-message-open`" v-html="note.body" />
+        <span :id="`note-${note.id}-message-open`" v-html="renderUserTags(note.body, note.taggedUsers)" />
       </div>
       <div v-if="!note.subject && !note.body && note.eForm" class="pt-2">
         <AdvisingEForm :note="note" />
@@ -105,6 +105,7 @@ import TimelineMessageIcons from '@/components/student/profile/academic-timeline
 import {addAttachments, removeAttachment} from '@/api/notes'
 import {alertScreenReader} from '@/lib/utils'
 import {canUserEditNote, summarizeNoteForAcademicTimeline} from '@/lib/note.js'
+import {renderUserTags} from '@/lib/user-tags'
 import {useContextStore} from '@/stores/context'
 import {useNoteStore} from '@/stores/note-edit-session'
 
@@ -144,7 +145,7 @@ const isUpdatingAttachments = ref(false)
 const noteSummary = computed(() => {
   const note = props.note
   const showNoteMessage = props.isOpen && !note.subject && !note.peerAdvisingDepartmentId && size(note.body)
-  return showNoteMessage ? note.body : summarizeNoteForAcademicTimeline(note, !props.isOpen)
+  return showNoteMessage ? renderUserTags(note.body, note.taggedUsers) : summarizeNoteForAcademicTimeline(note, !props.isOpen)
 })
 const showConfirmDeleteAttachment = ref(false)
 const showNoteAttachmentsWidget = computed(() => (!props.note.legacySource && canUserEditNote(props.note, currentUser)) || size(props.note.attachments))

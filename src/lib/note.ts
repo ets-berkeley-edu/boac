@@ -9,9 +9,11 @@ import type {
   Note,
   NoteComment,
   NoteTemplate,
+  TaggedUsers,
 } from '@/lib/types'
 import {getPeerAdvisorDepartmentMemberships} from '@/lib/berkeley-department'
 import {isPeerAdvisor, isPeerAdvisorManager} from '@/lib/boa-user'
+import {renderUserTags} from '@/lib/user-tags'
 import {oxfordJoin, stripHtmlAndTrim} from '@/lib/utils'
 import {useContextStore} from '@/stores/context'
 import {useNoteStore} from '@/stores/note-edit-session'
@@ -52,7 +54,10 @@ export function shouldDisplayUpdatedAt(message: AcademicTimelineMessage) {
   return message.updatedAt && (message.updatedAt !== message.createdAt) && (message.type !== 'appointment')
 }
 
-export function stripHtmlAndSummarize(message: string) {
+// The first line of an HTML body as plain text. Pass the body's taggedUsers to show tags as "@Name": they are swapped in
+// before the HTML is stripped, so a name stays escaped wherever the summary is rendered with v-html.
+export function stripHtmlAndSummarize(html: string, taggedUsers?: TaggedUsers | null) {
+  const message: string = renderUserTags(html, taggedUsers)
   const cleanse = (s: string) => {
     const spaced = s
       .replace(/<br\s*\/?>/gi, ' ')
@@ -79,9 +84,9 @@ export function summarizeNoteForAcademicTimeline(message: AcademicTimelineMessag
     } else if (message.body && size(message.body)) {
       if (isCollapsedView) {
         // Notes without a subject get a pseudo-subject line using the first line of the note body.
-        summary = stripHtmlAndSummarize(message.body)
+        summary = stripHtmlAndSummarize(message.body, message.taggedUsers)
       } else {
-        summary = message.body
+        summary = renderUserTags(message.body, message.taggedUsers)
       }
     } else if (message.category) {
       summary = `${message.category}${message.subcategory ? `, ${message.subcategory}` : ''}`
