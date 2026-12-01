@@ -110,7 +110,6 @@ import {mdiPaperclip} from '@mdi/js'
 import AppointmentCanceledIndicator from '@/components/appointment/AppointmentCanceledIndicator'
 import PillItem from '@/components/util/PillItem'
 import TimelineMessageIcons from '@/components/student/profile/academic-timeline/TimelineMessageIcons.vue'
-import {getCalnetProfileByCsid, getCalnetProfileByUid} from '@/api/user'
 import {useContextStore} from '@/stores/context'
 import {summarizeNoteForAcademicTimeline} from '@/lib/note.js'
 
@@ -154,23 +153,10 @@ const summaryHeading = computed(() => {
 
 const setAdvisor = () => {
   advisor.value = get(props.appointment, 'advisor')
-  const requiresLazyLoad = props.isOpen && (!get(advisor.value, 'name') || !get(advisor.value, 'title'))
-  if (requiresLazyLoad) {
-    if (get(advisor.value, 'uid')) {
-      if (advisor.value.uid === currentUser.uid) {
-        advisor.value = currentUser
-      } else {
-        getCalnetProfileByUid(advisor.value.uid).then(data => {
-          advisor.value = data
-        })
-      }
-    } else if (get(advisor.value, 'sid')) {
-      getCalnetProfileByCsid(advisor.value.sid).then(data => {
-        advisor.value = data
-      })
-    } else {
-      advisor.value = get(props.appointment, 'advisor')
-    }
+  // The feed already carries the advisor's details. When it lacks any, the current user's own profile is the one fuller source.
+  const isIncomplete = !get(advisor.value, 'name') || !get(advisor.value, 'title')
+  if (props.isOpen && isIncomplete && get(advisor.value, 'uid') === currentUser.uid) {
+    advisor.value = currentUser
   }
 }
 </script>

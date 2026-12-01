@@ -319,11 +319,16 @@ CREATE TABLE boac_advising_notes.advising_note_author_names
 CREATE TABLE boac_advising_notes.advising_note_authors
 (
     uid VARCHAR NOT NULL,
-    sid VARCHAR NOT NULL,
+    sid VARCHAR,
     first_name VARCHAR NOT NULL,
     last_name VARCHAR NOT NULL,
-    campus_email VARCHAR
+    campus_email VARCHAR,
+    PRIMARY KEY (uid)
 );
+
+CREATE INDEX advising_note_authors_uid_idx ON boac_advising_notes.advising_note_authors (uid);
+CREATE INDEX advising_note_authors_sid_idx ON boac_advising_notes.advising_note_authors (sid);
+CREATE INDEX advising_note_authors_campus_email_idx ON boac_advising_notes.advising_note_authors (campus_email);
 
 CREATE TABLE boac_advising_notes.advising_note_topics_curated (
     id VARCHAR,
@@ -802,7 +807,7 @@ INSERT INTO boac_advising_appointments.calendly_advising_appointments
 (id, student_uid, student_sid, title, meeting_notes_plain, start_time, end_time, canceled_at, cancellation_reason, host_name, host_sid, host_uid, is_rescheduled, is_student_no_show, questions_and_answers)
 VALUES
 ('34789-925470-48723', '191919', '11667051', 'Shake it like a Polaroid', NULL, '2021-08-13 11:00:00+00', '2021-08-13 1:00:00+00', NULL, NULL, 'Edwin Land', '333333333', '33333', FALSE, FALSE, '[{"question": "Can you picture this?", "answer": "Yes"}]'),
-('78342-847236-73423', '191919', '9191919191', 'A life well lived', NULL, '2021-08-13 11:00:00+00', '2021-08-13 1:00:00+00', NULL, NULL, 'YCBM can suck it!', '333333333', '33333', FALSE, FALSE, '[{"question": "Are you happy?", "answer": "No"}]'),
+('78342-847236-73423', '191919', '9191919191', 'A life well lived', NULL, '2021-08-13 11:00:00+00', '2021-08-13 1:00:00+00', NULL, NULL, 'John Deleted-in-BOA', '333333333', '33333', FALSE, FALSE, '[{"question": "Are you happy?", "answer": "No"}]'),
 ('83920-809233-32433', '191919', '9191919191', 'Writers on the Storm', NULL, '2015-08-13 11:00:00+00', '2015-08-13 1:00:00+00', '2015-08-12 1:00:00+00', 'The Doors closed on this one', 'Mr. Morrison', '111111111', '1', FALSE, TRUE, '[{"question": "Are you happy?", "answer": "Maybe"}]');
 
 INSERT INTO boac_advising_appointments.ycbm_advising_appointments
@@ -1405,53 +1410,55 @@ CREATE UNIQUE INDEX idx_advising_appointments_search_index_pkey
   ON boac_advising_appointments.advising_appointments_search_index(id text_ops);
 
 CREATE TABLE boac_advising_notes.advising_notes AS (
-  SELECT sis.sid AS student_sid, sis.id, sis.note_body, sis.advisor_sid,
-         NULL::varchar AS advisor_uid, NULL::varchar AS author_name, NULL::varchar AS advisor_first_name,
-         NULL::varchar AS advisor_last_name, ARRAY[]::varchar[] AS author_dept_codes, NULL::varchar AS subject,
-         sis.note_category, sis.note_subcategory, FALSE AS is_private, NULL::varchar AS contact_type,
-         NULL::date AS set_date, sis.created_by, sis.created_at, sis.updated_at
-  FROM sis_advising_notes.advising_notes sis
+SELECT sis.sid AS student_sid, sis.id, sis.note_body, sis.advisor_sid,
+       sisa.uid AS advisor_uid, sisa.first_name AS advisor_first_name, sisa.last_name AS advisor_last_name,
+       sis.note_category, sis.note_subcategory, FALSE AS is_private, sis.created_by, sis.created_at, sis.updated_at
+FROM sis_advising_notes.advising_notes sis
+LEFT JOIN (
+  SELECT DISTINCT ON (sid) sid, uid, first_name, last_name
+  FROM boac_advising_notes.advising_note_authors
+  WHERE sid IS NOT NULL
+  ORDER BY sid, uid
+) sisa ON sis.advisor_sid = sisa.sid
 UNION
-  SELECT ascn.sid AS student_sid, ascn.id, NULL AS note_body, NULL AS advisor_sid,
-         ascn.advisor_uid, NULL AS author_name, ascn.advisor_first_name,
-         ascn.advisor_last_name, ARRAY[]::varchar[] AS author_dept_codes, NULL AS subject,
-         NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private, NULL AS contact_type,
-         NULL AS set_date, NULL AS created_by, ascn.created_at, ascn.updated_at
-  FROM boac_advising_asc.advising_notes ascn
+SELECT ascn.sid AS student_sid, ascn.id,
+       COALESCE(ascn.subject, '') || ' ' || COALESCE(ascn.body, '') AS note_body,
+       NULL AS advisor_sid, ascn.advisor_uid, ascn.advisor_first_name, ascn.advisor_last_name,
+       NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private, NULL AS created_by,
+       ascn.created_at, ascn.updated_at
+FROM boac_advising_asc.advising_notes ascn
 UNION
-  SELECT dsn.sid AS student_sid, dsn.id, dsn.body AS note_body, dsna.sid AS advisor_sid,
-         dsna.uid AS advisor_uid, NULL AS author_name, dsna.first_name AS advisor_first_name,
-         dsna.last_name AS advisor_last_name, ARRAY[]::varchar[] AS author_dept_codes, NULL AS subject,
-         NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private, NULL AS contact_type,
-         NULL AS set_date, NULL AS created_by, dsn.created_at, NULL AS updated_at
-  FROM boac_advising_data_science.advising_notes dsn
-  JOIN boac_advising_notes.advising_note_authors dsna ON dsn.advisor_email = dsna.campus_email
+SELECT dsn.sid AS student_sid, dsn.id, dsn.body AS note_body, dsna.sid AS advisor_sid, dsna.uid AS advisor_uid, dsna.first_name AS advisor_first_name,
+       dsna.last_name AS advisor_last_name, NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private,
+       NULL AS created_by, dsn.created_at, dsn.created_at AS updated_at
+FROM boac_advising_data_science.advising_notes dsn
+LEFT JOIN boac_advising_notes.advising_note_authors dsna ON dsn.advisor_email = dsna.campus_email
 UNION
-  SELECT ein.sid AS student_sid, ein.id, NULL AS note_body, NULL AS advisor_sid,
-         ein.advisor_uid, NULL AS author_name, ein.advisor_first_name,
-         ein.advisor_last_name, ARRAY[]::varchar[] AS author_dept_codes, NULL AS subject,
-         NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private, NULL AS contact_type,
-         NULL AS set_date, NULL AS created_by, ein.created_at, ein.updated_at
-  FROM boac_advising_e_i.advising_notes ein
+SELECT ein.sid AS student_sid, ein.id, NULL AS note_body, NULL AS advisor_sid, ein.advisor_uid, ein.advisor_first_name, ein.advisor_last_name,
+       NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private, NULL AS created_by, ein.created_at, ein.updated_at
+FROM boac_advising_e_i.advising_notes ein
 UNION
-  SELECT eop.sid AS student_sid, eop.id, note AS note_body, NULL AS advisor_sid,
-         eop.advisor_uid, NULL AS author_name, eop.advisor_first_name,
-         eop.advisor_last_name, ARRAY[]::varchar[] AS author_dept_codes, NULL AS subject,
-         NULL AS note_category, NULL AS note_subcategory,
-         CASE
-            WHEN eop.privacy_permissions IS NOT NULL THEN TRUE
-            ELSE FALSE
-         END AS is_private, NULL AS contact_type,
-         NULL AS set_date, eop.advisor_uid AS created_by, eop.created_at, eop.created_at AS updated_at
-  FROM boac_advising_eop.advising_notes eop
+SELECT eop.sid AS student_sid, eop.id, eop.note AS note_body, NULL AS advisor_sid, eop.advisor_uid AS advisor_uid,
+       advisor_first_name, advisor_last_name, NULL AS note_category, NULL AS note_subcategory,
+       CASE
+          WHEN eop.privacy_permissions IS NOT NULL THEN TRUE
+          ELSE FALSE
+       END AS is_private, eop.advisor_uid AS created_by, eop.created_at, eop.created_at AS updated_at
+FROM boac_advising_eop.advising_notes eop
 UNION
-  SELECT hdn.sid AS student_sid, hdn.id, hdn.note AS note_body, NULL AS advisor_sid,
-         NULL AS advisor_uid, NULL AS author_name, NULL AS advisor_first_name,
-         NULL AS advisor_last_name,  ARRAY[]::varchar[] AS author_dept_codes, NULL AS subject,
-         NULL AS note_category, NULL AS note_subcategory, FALSE AS is_private, NULL AS contact_type,
-         NULL AS set_date, NULL AS created_by, NULL AS created_at, NULL AS updated_at
-  FROM boac_advising_history_dept.advising_notes hdn
+SELECT hist.sid AS student_sid, hist.id, hist.note AS note_body, NULL AS advisor_sid, hist.advisor_uid AS advisor_uid,
+       NULL AS advisor_first_name, NULL AS advisor_last_name, NULL AS note_category, NULL AS note_subcategory,
+       FALSE AS is_private, hist.advisor_uid AS created_by, hist.created_at, hist.created_at AS updated_at
+FROM boac_advising_history_dept.advising_notes hist
 );
+
+CREATE INDEX idx_advising_notes_id ON boac_advising_notes.advising_notes(id);
+CREATE INDEX idx_advising_notes_sid ON boac_advising_notes.advising_notes(student_sid);
+CREATE INDEX idx_advising_notes_advisor_sid ON boac_advising_notes.advising_notes(advisor_sid);
+CREATE INDEX idx_advising_notes_advisor_uid ON boac_advising_notes.advising_notes(advisor_uid);
+CREATE INDEX idx_advising_notes_created_at ON boac_advising_notes.advising_notes(created_at);
+CREATE INDEX idx_advising_notes_created_by ON boac_advising_notes.advising_notes(created_by);
+CREATE INDEX idx_advising_notes_updated_at ON boac_advising_notes.advising_notes(updated_at);
 
 CREATE MATERIALIZED VIEW boac_advising_notes.advising_notes_search_index AS (
   SELECT id, raw_text, fts_index, age_days FROM boac_advising_asc.advising_notes_search_index
@@ -1461,7 +1468,8 @@ CREATE MATERIALIZED VIEW boac_advising_notes.advising_notes_search_index AS (
   UNION SELECT id, raw_text, fts_index, age_days FROM boac_advising_history_dept.advising_notes_search_index
   UNION SELECT id, raw_text, fts_index, age_days FROM sis_advising_notes.advising_notes_search_index
 );
-CREATE UNIQUE INDEX advising_notes_search_index_pkey ON boac_advising_notes.advising_notes_search_index(id text_ops);
+CREATE INDEX idx_advising_notes_ft_search ON boac_advising_notes.advising_notes_search_index USING gin(fts_index);
+CREATE UNIQUE INDEX idx_advising_notes_search_index_pkey ON boac_advising_notes.advising_notes_search_index(id text_ops);
 
 INSERT INTO boac_advising_notes.advising_note_topics_curated
 SELECT ant.advising_note_id AS id, ant.sid, antm.boa_topic AS topic

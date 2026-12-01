@@ -45,18 +45,8 @@ export function getUserProfile() {
   })
 }
 
-export function getCalnetProfileByCsid(csid) {
-  const url: string = `${utils.apiBaseUrl()}/api/user/calnet_profile/by_csid/${csid}`
-  return axios.get(url).then(response => response.data)
-}
-
 export function getCalnetProfileByUserId(userId: number) {
   const url: string = `${utils.apiBaseUrl()}/api/user/calnet_profile/by_user_id/${userId}`
-  return axios.get(url).then(response => response.data)
-}
-
-export function getCalnetProfileByUid(uid: string) {
-  const url: string = `${utils.apiBaseUrl()}/api/user/calnet_profile/by_uid/${uid}`
   return axios.get(url).then(response => response.data)
 }
 

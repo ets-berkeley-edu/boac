@@ -103,6 +103,24 @@ you got to pull up the intruder by the root of the weed; N.Y. Chew through the m
         assert 'statusBy' not in ycbm_appointment
         assert 'statusDate' not in ycbm_appointment
 
+    def test_ycbm_advisor_identified_by_the_indexed_appointments(self):
+        """Gives a YCBM booking's advisor the UID, SID, title and department Nessie resolved from the advisor's email."""
+        appointments = get_advising_appointments(student_sid)
+        advisor = next(a for a in appointments if a['id'] == '0d58ea-5e143b-6e724')['advisor']
+        assert advisor['name'] == 'Crossman'
+        assert advisor['uid'] == '1133399'
+        assert advisor['sid'] == '800700600'
+        assert advisor['title'] == 'Department Manager'
+        assert [d['deptCode'] for d in advisor['departments']] == ['EIIEO']
+
+    def test_advisor_attributes_come_from_the_loch(self):
+        """Gives a legacy appointment's advisor a title and department from the loch's advisor attributes."""
+        appointments = get_advising_appointments('2718281828')
+        advisor = appointments[0]['advisor']
+        assert advisor['sid'] == '600500400'
+        assert advisor['title'] == 'Undergraduate Academic Advisor'
+        assert [d['deptCode'] for d in advisor['departments']] == ['HOGSP']
+
     def test_search(self, mock_appointment_comment):  # noqa: PLR0915
         """Finds legacy appointments and appointment comments matching the criteria, ordered by newest to oldest then rank."""
         results = search_advising_appointments(search_phrase='life')
@@ -111,11 +129,13 @@ you got to pull up the intruder by the root of the weed; N.Y. Chew through the m
         assert len(appointments) == 4
 
         assert appointments[0]['id'] == '78342-847236-73423'
+        # YCBM and Calendly appointments carry the booking system's advisor name, not the CalNet name.
         assert appointments[0]['advisor']['name'] == 'John Deleted-in-BOA'
-        assert appointments[0]['advisor']['role'] is None
         assert appointments[0]['advisor']['sid'] == '333333333'
-        assert appointments[0]['advisor']['uid'] == '33333'
-        assert appointments[0]['advisor']['deptCodes'] == ['QCADV']
+        assert appointments[0]['advisor']['uid'] == '1234567'
+        # Role and department codes are not part of legacy appointment search results.
+        assert 'role' not in appointments[0]['advisor']
+        assert 'deptCodes' not in appointments[0]['advisor']
         assert 'deptCode' not in appointments[0]
         assert appointments[0]['details'] == 'A life well lived'
         assert appointments[0]['detailsSnippet'] == 'A <strong>life</strong> well lived'
@@ -147,11 +167,12 @@ you got to pull up the intruder by the root of the weed; N.Y. Chew through the m
         assert appointments[1]['updatedAt']
 
         assert appointments[2]['id'] == '51d827-98ca28-43b98'
-        assert appointments[2]['advisor']['name'] == 'Roberta Joan Anderson'
-        assert appointments[2]['advisor']['role'] is None
+        assert appointments[2]['advisor']['name'] == 'Villalobos'
         assert appointments[2]['advisor']['sid'] == '800700600'
         assert appointments[2]['advisor']['uid'] == '1133399'
-        assert appointments[2]['advisor']['deptCodes'] == ['QCADV']
+        # Role and department codes are not part of legacy appointment search results.
+        assert 'role' not in appointments[2]['advisor']
+        assert 'deptCodes' not in appointments[2]['advisor']
         assert appointments[2]['details'] == 'Need an A to pass, strategies for adapting to campus life.'
         assert appointments[2]['detailsSnippet'] == 'Need an A to pass, strategies for adapting to campus <strong>life</strong>.'
         assert appointments[2]['kind'] == 'appointment'
@@ -164,10 +185,11 @@ you got to pull up the intruder by the root of the weed; N.Y. Chew through the m
 
         assert appointments[3]['id'] == '9100000000-00010'
         assert appointments[3]['advisor']['name'] == 'Loramps Glub'
-        assert appointments[3]['advisor']['role'] is None
         assert appointments[3]['advisor']['sid'] == '100200300'
         assert appointments[3]['advisor']['uid'] == '1081940'
-        assert appointments[3]['advisor']['deptCodes'] == ['UWASC']
+        # Role and department codes are not part of legacy appointment search results.
+        assert 'role' not in appointments[3]['advisor']
+        assert 'deptCodes' not in appointments[3]['advisor']
         assert appointments[3]['details'] == 'Art imitates life. Cancellation'
         assert appointments[3]['detailsSnippet'] == 'Art imitates <strong>life</strong>. Cancellation'
         assert appointments[3]['kind'] == 'appointment'
@@ -223,17 +245,10 @@ you got to pull up the intruder by the root of the weed; N.Y. Chew through the m
         """Each filter, applied alone, narrows the results and leaves at least one match."""
         assert_search_filters_not_vacuous(APPOINTMENT_SEARCH_FILTERS, _ExpectedAppointmentIds())
 
-def _advisor_uids(department_codes, advisor_uid, advisor_sid):
-    """Department codes, when present, take precedence over an individual advisor UID."""
+def _advisor_uids(department_codes, advisor_uid):
+    """Department codes, when present, take precedence over an individual advisor UID. An advisor SID is never resolved to a UID."""
     if not department_codes:
-        if advisor_uid:
-            return {advisor_uid}
-        if advisor_sid:
-            return {row['ldap_uid'] for row in data_loch.safe_execute_rds(
-                'SELECT ldap_uid FROM sis_data.basic_attributes WHERE sid = %(sid)s',
-                sid=advisor_sid,
-            )}
-        return set()
+        return {advisor_uid} if advisor_uid else set()
     uids = set()
     for dept_code in department_codes:
         dept = UniversityDept.find_by_dept_code(dept_code)
@@ -277,8 +292,8 @@ class _ExpectedAppointmentIds(ExpectedSearchResults):
             datetime_to=None,
     ):
         advisor_uids = self._cached(
-            'advisor_uids', department_codes, advisor_uid, advisor_csid,
-            compute=lambda: _advisor_uids(department_codes, advisor_uid, advisor_csid),
+            'advisor_uids', department_codes, advisor_uid,
+            compute=lambda: _advisor_uids(department_codes, advisor_uid),
         )
         appointment_ids = []
 
@@ -295,7 +310,8 @@ class _ExpectedAppointmentIds(ExpectedSearchResults):
             if (
                 not topic  # Comments on appointments have no topics.
                 and (not comment_text_matches or row['boa_id'] in comment_text_matches)
-                and (not advisor_uids or row['author_uid'] in advisor_uids)
+                # BOA comments carry a UID and no SID, so an advisor CSID without a UID matches none of them.
+                and (not (advisor_uids or advisor_csid) or row['author_uid'] in advisor_uids)
                 and (not student_csid or row['student_sid'] == student_csid)
                 and (row['student_sid'] in self.all_student_sids)
                 and in_date_range(row['updated_at'], datetime_from, datetime_to)

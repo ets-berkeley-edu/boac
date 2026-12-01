@@ -51,7 +51,7 @@ from boac.lib.util import (
     safe_strftime,
     to_iso_format,
 )
-from boac.merged.calnet import get_calnet_users_for_csids
+from boac.merged.advisor_attributes import add_advisor_attributes
 from boac.merged.user_tag import get_tagged_users_by_body, replace_tags_with_names
 from boac.models.note import Note
 from boac.models.note_attachment import NoteAttachment
@@ -126,6 +126,8 @@ def get_advising_notes(sid, exclude_draft_notes=False):
 
     if not notes_by_id.values():
         return None
+    # Legacy authors arrive without role or department. One loch query fills them in for the whole timeline.
+    add_advisor_attributes([note.get('author') for note in notes_by_id.values()])
     notes_read = NoteRead.get_notes_read_by_user(current_user.get_id(), notes_by_id.keys())
     for note_read in notes_read:
         note_feed = notes_by_id.get(note_read.note_id)
@@ -384,21 +386,14 @@ def get_zip_stream(
             datetime_created = pytz.utc.localize(datetime.strptime(timestamp_created, '%Y-%m-%dT%H:%M:%S'))
             localized_created_at = datetime_created.astimezone(app_timezone).strftime('%Y-%m-%d')
 
-            author_sids = [n['author']['sid'] for n in notes if n['author']['sid'] and not n['author']['name']]
-            author_sids = list(set(author_sids))
-            supplemental_calnet_advisor_feeds = get_calnet_users_for_csids(app, author_sids)
-            author = supplemental_calnet_advisor_feeds.get(note['author']['sid']) or {}
-            author_name = author.get('name') or join_if_present(' ', [author.get('firstName'), author.get('lastName')])
-            author_uid = author.get('uid')
-
             omit_note_body = note.get('isPrivate') and not current_user.can_access_private_notes
             column_data = [
                 localized_created_at,
                 student['sid'],
                 join_if_present(' ', [student.get('first_name', ''), student.get('last_name', '')]),
-                (note['author']['uid'] or author_uid),
+                note['author']['uid'],
                 note['author']['sid'],
-                (note['author']['name'] or author_name),
+                note['author']['name'],
                 note['subject'],
                 # Downloads show a tagged person's name, never their UID. Legacy notes carry no taggedUsers and stay as written.
                 '' if omit_note_body else replace_tags_with_names(note['body'], note.get('taggedUsers') or {}),

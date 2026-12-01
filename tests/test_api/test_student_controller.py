@@ -802,9 +802,11 @@ class TestNotes:
         assert note['legacySource'] == 'SIS'
         assert note['body'] == 'Brigitte is making athletic and moral progress'
         author = note['author']
-        assert not author['name']
-        assert not author['role']
-        assert not len(author['departments'])
+        # Name and UID come from the Nessie notes index. Role and department come from the loch's advisor attributes.
+        assert author['name'] == 'Joni Mitchell'
+        assert author['uid'] == '1133399'
+        assert author['role'] == 'Department Manager'
+        assert [d['deptCode'] for d in author['departments']] == ['EIIEO']
         advisor_sid = '800700600'
         assert author['sid'] == advisor_sid
 

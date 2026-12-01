@@ -52,7 +52,7 @@ Related docs (not repeated here):
 |---|---|---|---|
 | GET | `/api/profile/my` | none | Current session blob plus `myCohorts`, `myCuratedGroups`, `myDraftNoteCount`, `myUnreadMessageCount`, `preferences` (`get_current_user_profile`) |
 | GET | `/api/user/session_keep_alive` | `login_required` | Returns the session JSON. The frontend pings it every `pingFrequency` ms |
-| GET | `/api/user/calnet_profile/by_csid/<csid>`, `.../by_uid/<uid>`, `.../by_user_id/<user_id>` | `advisor_required` | CalNet lookups. `by_user_id` includes deleted users and returns 404 if there is no row |
+| GET | `/api/user/calnet_profile/by_user_id/<user_id>` | `advisor_required` | The CalNet feed for a BOA user, deleted users included; 404 if there is no row. Used by the degree check headers |
 | GET | `/api/user/by_uid/<uid>?includeDeleted=` | `advisor_required` | One user feed entry, 404 if missing. `includeDeleted` is honored only for admins |
 | POST | `/api/users` `{deptCode, role, status, sortBy, sortDescending, isCsvDownloadRequest}` | `admin_required` | Filtered user list (`AuthorizedUser.get_users`), or a `boa-users` CSV |
 | POST | `/api/users/admins` `{status, sortBy, sortDescending, isCsvDownloadRequest}` | `admin_required` | Admin users by status, or a `boa-admin-users` CSV |

@@ -25,8 +25,6 @@ ENHANCEMENTS, OR MODIFICATIONS.
 
 import re
 
-from flask import current_app as app
-
 from boac.externals import data_loch
 from boac.lib.sis_advising import resolve_sis_created_at, resolve_sis_updated_at
 from boac.lib.util import (
@@ -36,7 +34,6 @@ from boac.lib.util import (
     to_iso_format,
 )
 from boac.merged.advising_search import get_note_author_summary
-from boac.merged.calnet import get_uid_for_csid
 
 _EFORM_DATA_SOURCE_TO_PARENT_TYPE = {
     'student_late_drop_eforms': 'late_drop_eform',
@@ -66,7 +63,6 @@ def search_advising_eforms(
 ):
     benchmark = get_benchmarker('search_advising_eforms')
     benchmark('begin')
-    advisor_uid = get_uid_for_csid(app, advisor_csid) if (not advisor_uid and advisor_csid) else advisor_uid
     fetch_limit = offset + limit
 
     benchmark('begin loch eforms query')
