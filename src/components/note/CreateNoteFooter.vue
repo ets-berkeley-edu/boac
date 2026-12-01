@@ -81,6 +81,7 @@ import {storeToRefs} from 'pinia'
 import ProgressButton from '@/components/util/ProgressButton'
 import SessionExpired from '@/components/note/SessionExpired'
 import {alertScreenReader, invokeIfAuthenticated} from '@/lib/utils'
+import {getInvalidUserTagsFromError} from '@/lib/user-tags'
 import {updateAdvisingNote} from '@/stores/note-edit-session/note-edit-session-utils'
 import {useNoteStore} from '@/stores/note-edit-session'
 
@@ -126,9 +127,10 @@ const props = defineProps({
 })
 
 const noteStore = useNoteStore()
-const {boaSessionExpired, completeSidSet, isSaving, mode, model} = storeToRefs(noteStore)
+const {boaSessionExpired, completeSidSet, invalidUserTags, isSaving, mode, model} = storeToRefs(noteStore)
 const isPublishing = ref(false)
-const isPublishButtonDisabled = computed(() => isSaving.value || !isValidNote())
+// A note with a tag the backend would reject can't be published; the warning under the editor says which tags to remove.
+const isPublishButtonDisabled = computed(() => isSaving.value || !isValidNote() || invalidUserTags.value.length > 0)
 const isSavingTemplate = ref(false)
 const isUpdatingDraft = ref(false)
 
@@ -141,12 +143,18 @@ const isValidNote = () => {
 }
 
 const publish = () => {
+  const wasDraft = model.value.isDraft
   noteStore.setIsDraft(false)
   isPublishing.value = true
-  updateNote('Publishing note...').then(() => {
+  updateNote('Publishing note...').then(isSaved => {
     isPublishing.value = false
-    alertScreenReader('Note published')
-    props.exit(false)
+    if (isSaved) {
+      alertScreenReader('Note published')
+      props.exit(false)
+    } else {
+      // The note is still a draft on the server, so keep treating it as one (autosave only saves drafts).
+      noteStore.setIsDraft(wasDraft)
+    }
   })
 }
 
@@ -161,6 +169,7 @@ const updateDraft = () => {
   updateNote('Saving draft...').then(() => isUpdatingDraft.value = false)
 }
 
+// Resolves true once the note is saved, or false if it wasn't, so the caller can stay in the editor.
 const updateNote = (alert) => {
   alertScreenReader(alert)
   return new Promise(resolve => {
@@ -174,18 +183,29 @@ const updateNote = (alert) => {
           noteStore.setIsSaving(false)
           props.exit(false)
           noteStore.setIsSaving(false)
-          resolve()
+          resolve(true)
+        }).catch(error => {
+          // Any other failure has already sent the user to the error page (axios-utils.ts). A save rejected for its
+          // tags hasn't: show the server's list under the editor and keep the note open so the author can fix it.
+          noteStore.setIsSaving(false)
+          props.showAlert(null)
+          const invalidTags = getInvalidUserTagsFromError(error)
+          if (invalidTags) {
+            noteStore.setInvalidUserTags(invalidTags)
+            alertScreenReader(`Note not ${action}. Remove the tags listed below the note details.`)
+          }
+          resolve(false)
         })
       } else {
         noteStore.setIsSaving(false)
-        resolve()
+        resolve(false)
       }
     }
     invokeIfAuthenticated(ifAuthenticated, () => {
       noteStore.onBoaSessionExpires()
       noteStore.setIsSaving(false)
       props.exit(true)
-      resolve()
+      resolve(false)
     })
   })
 }

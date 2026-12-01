@@ -63,6 +63,8 @@
                 :on-toggle-popover="toggleFocusLock"
                 :tagged-users="model.taggedUsers"
                 :user-tag-context="userTagContext"
+                :invalid-user-tags="invalidUserTags"
+                @update:invalid-user-tags="noteStore.setInvalidUserTags"
               />
             </div>
             <div class="py-3">
@@ -210,7 +212,8 @@ const props = defineProps({
 const contextStore = useContextStore()
 const noteStore = useNoteStore()
 
-const {boaSessionExpired, completeSidSet, isSaving, mode, model, noteTemplates} = storeToRefs(noteStore)
+// invalidUserTags lives in the store, which CreateNoteFooter also reads, so Publish is blocked while a tag would be rejected.
+const {boaSessionExpired, completeSidSet, invalidUserTags, isSaving, mode, model, noteTemplates} = storeToRefs(noteStore)
 const alert = ref(undefined)
 // eslint-disable-next-line vue/require-prop-types
 const dialogModel = defineModel()

@@ -140,8 +140,10 @@ export function setSubjectPerEvent(event: Event): void {
   useNoteStore().setSubject(isString(event) ? event : get(event.target, 'value'))
 }
 
+// Saves the note being edited. A failed save rejects with the axios error, so callers can stop their spinners and show
+// why, e.g. the invalidTags of a save rejected for its tags.
 export function updateAdvisingNote(isAutoSave: boolean): Promise<NoteEditSessionModel> {
-  return new Promise<NoteEditSessionModel>(resolve => {
+  return new Promise<NoteEditSessionModel>((resolve, reject) => {
     const noteStore = useNoteStore()
     const completeSidSet: Set<string> = noteStore.completeSidSet
     const model: NoteEditSessionModel = noteStore.model
@@ -167,11 +169,11 @@ export function updateAdvisingNote(isAutoSave: boolean): Promise<NoteEditSession
             resolve(note)
           }
           if (size(model.attachments)) {
-            addPeerAdvisingAttachments(note.id, model.attachments).then(done)
+            addPeerAdvisingAttachments(note.id, model.attachments).then(done).catch(reject)
           } else {
             done(note)
           }
-        })
+        }).catch(reject)
       } else {
         throw new Error('Peer Advising notes require fields which are optional for standard notes.')
       }
@@ -184,7 +186,7 @@ export function updateAdvisingNote(isAutoSave: boolean): Promise<NoteEditSession
           model.subject,
           model.topics,
           model.noteTemplateId
-        ).then(resolve)
+        ).then(resolve).catch(reject)
       } else {
         updateNote(
           model.id,
@@ -200,7 +202,7 @@ export function updateAdvisingNote(isAutoSave: boolean): Promise<NoteEditSession
           model.subject,
           [],
           model.topics
-        ).then(resolve)
+        ).then(resolve).catch(reject)
       }
     }
   })

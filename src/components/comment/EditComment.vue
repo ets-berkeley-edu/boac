@@ -11,6 +11,8 @@
       :on-value-update="onInputText"
       :tagged-users="comment?.taggedUsers || {}"
       :user-tag-context="userTagContext"
+      :invalid-user-tags="invalidUserTags"
+      @update:invalid-user-tags="tags => invalidUserTags = tags"
     />
     <div aria-live="polite">
       <v-alert
@@ -38,7 +40,7 @@
       <ProgressButton
         :id="`${idPrefix}-save-btn`"
         :action="onClickSave"
-        :disabled="isSaving || isUpdatingAttachments || contextStore.currentUser.isAdmin"
+        :disabled="isSaving || isUpdatingAttachments || contextStore.currentUser.isAdmin || invalidUserTags.length > 0"
         class="mr-2"
         color="primary"
         :in-progress="isSaving"
@@ -58,11 +60,12 @@
 <script setup lang="ts">
 import {clone, get, isEmpty, reject, trim} from 'lodash'
 import {computed, onMounted, ref} from 'vue'
-import type {TagContext} from '@/lib/types'
+import type {InvalidUserTag, TagContext} from '@/lib/types'
 import AdvisingNoteAttachments from '@/components/note/AdvisingNoteAttachments'
 import ProgressButton from '@/components/util/ProgressButton'
 import RichTextEditor from '@/components/util/RichTextEditor'
 import {alertScreenReader} from '@/lib/utils'
+import {getInvalidUserTagsFromError} from '@/lib/user-tags'
 import {isExternalCommentParent} from '@/lib/comment'
 import {useContextStore} from '@/stores/context'
 
@@ -95,6 +98,8 @@ const commentText = ref('')
 const contextStore = useContextStore()
 const deleteAttachmentIds = ref([])
 const error = ref()
+// Tags the backend would reject. While this isn't empty, Save is disabled and the editor's warning says which tags to remove.
+const invalidUserTags = ref<InvalidUserTag[]>([])
 const isSaving = ref(false)
 const isUpdatingAttachments = ref(false)
 
@@ -153,7 +158,16 @@ const onClickSave = () => {
       trim(commentText.value),
       newAttachments,
       deleteAttachmentIds.value
-    ).then(() => isSaving.value = false)
+    ).then(() => isSaving.value = false).catch(saveError => {
+      // Any other failure has already sent the user to the error page (axios-utils.ts). A save rejected for its tags
+      // hasn't: show the server's list under the editor and keep the comment open.
+      isSaving.value = false
+      const invalidTags = getInvalidUserTagsFromError(saveError)
+      if (invalidTags) {
+        invalidUserTags.value = invalidTags
+        alertScreenReader('Comment not saved. Remove the tags listed below the comment.')
+      }
+    })
   }
 }
 

@@ -54,6 +54,10 @@ const BARE_MARKER_PATTERN = /(?:^|[\s(["'])@$/u
 // The model marker that tags the bare "@". mention-uid.ts turns it into the view class RichTextEditor styles.
 export const USER_TAG_HINT_MARKER = 'user-tag-hint'
 
+// The marker group for tags the backend would reject. Each such tag gets one marker, named "user-tag-invalid:<n>".
+// mention-uid.ts turns the group into the view class RichTextEditor draws as a wavy underline plus a warning icon.
+export const USER_TAG_INVALID_MARKER = 'user-tag-invalid'
+
 type UserTagTestResult = {typedText: string}
 
 export function attachUserTagAutocomplete(editor: Editor, callbacks: UserTagCallbacks): () => void {
@@ -276,6 +280,38 @@ export function attachUserTagAutocomplete(editor: Editor, callbacks: UserTagCall
     viewDocument.off('change:isFocused', onFocusChange)
     viewDocument.off('keydown', onKeyDown)
   }
+}
+
+// Marks every tag of the given UIDs so the author can see which ones to remove, and unmarks the rest. Markers live in the
+// editing view only (affectsData false), so they never reach the saved body or the undo stack. Call it again after each
+// edit: a new tag of a UID already rejected needs its own marker.
+export function markInvalidUserTags(editor: Editor, uids: Set<string>): void {
+  const model = editor.model
+  const root = model.document.getRoot()
+  if (!root) {
+    return
+  }
+  const ranges: ModelRange[] = []
+  if (uids.size) {
+    for (const item of model.createRangeIn(root).getItems()) {
+      const mention = item.is('$textProxy') ? item.getAttribute('mention') as {userUid?: string} | undefined : undefined
+      if (mention?.userUid && uids.has(mention.userUid)) {
+        ranges.push(model.createRangeOn(item))
+      }
+    }
+  }
+  const existing = Array.from(model.markers.getMarkersGroup(USER_TAG_INVALID_MARKER))
+  // Most edits change nothing here, so skip the model change rather than redraw the same marks on every keystroke.
+  const isUnchanged = existing.length === ranges.length && existing.every((marker, index) => marker.getRange().isEqual(ranges[index]))
+  if (isUnchanged) {
+    return
+  }
+  model.change(writer => {
+    existing.forEach(marker => writer.removeMarker(marker))
+    ranges.forEach((range, index) => {
+      writer.addMarker(`${USER_TAG_INVALID_MARKER}:${index}`, {range, usingOperation: false, affectsData: false})
+    })
+  })
 }
 
 export function insertUserTag(editor: Editor, range: ModelRange, user: TaggableUser): void {

@@ -48,6 +48,13 @@
         @select="commitTag"
       />
     </div>
+    <!-- Tags the backend would reject, e.g. after the note is made private. The parent disables Publish or Save while
+    the list isn't empty. -->
+    <UserTagWarning
+      v-if="enableUserTags"
+      :id="userTagWarningId"
+      :invalid-tags="invalidUserTags"
+    />
   </div>
 </template>
 
@@ -55,12 +62,25 @@
 import {AutoLink, Bold, ClassicEditor, ContextualBalloon, Essentials, Italic, Link, List, Mention, Paragraph, StandardEditingMode, TextTransformation, Typing} from 'ckeditor5'
 import {compact, debounce, each, get, isString} from 'lodash'
 import {mdiOpenInNew} from '@mdi/js'
-import {nextTick, onBeforeUnmount, onMounted, onUpdated, ref, toRaw, watch} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, toRaw, watch} from 'vue'
 import UserTagDropdown from '@/components/util/UserTagDropdown'
+import UserTagWarning from '@/components/note/UserTagWarning'
 import {alertScreenReader} from '@/lib/utils'
-import {BoldCustom, ItalicCustom, ListBulletedCustom, ListNumberedCustom, MentionUid, UserTagData, attachUserTagAutocomplete, insertUserTag, isUserTagRangeCurrent} from '@/plugins/ckeditor'
+import {
+  BoldCustom,
+  ItalicCustom,
+  ListBulletedCustom,
+  ListNumberedCustom,
+  MentionUid,
+  UserTagData,
+  attachUserTagAutocomplete,
+  insertUserTag,
+  isUserTagRangeCurrent,
+  markInvalidUserTags
+} from '@/plugins/ckeditor'
 import {findTaggableUsers} from '@/api/user-tags'
 import {UNKNOWN_USER_NAME, nextUserTagListboxId, optionId} from '@/lib/user-tags'
+import {useUserTagValidation} from '@/lib/use-user-tag-validation'
 
 const props = defineProps({
   autoFocus: {
@@ -120,7 +140,22 @@ const props = defineProps({
   }
 })
 
+// The tags in this body the backend would reject ({uid, name, reason}, see InvalidUserTag in src/lib/types.ts). The editor
+// keeps it current as the author edits. A parent passes it as invalid-user-tags and stores each update:invalid-user-tags
+// (the repo's lint rules don't allow v-model arguments), disables Publish or Save while it isn't empty, and writes a
+// failed save's invalidTags into it.
+const invalidUserTags = defineModel('invalidUserTags', {default: () => [], type: Array})
+
 const ckElementId = ref('rich-text-editor')
+const userTagWarningId = computed(() => `${ckElementId.value}-user-tag-warning`)
+
+// Parents echo every change back as initialValue, so it is always the current body.
+useUserTagValidation({
+  body: () => props.initialValue,
+  context: () => props.userTagContext,
+  enabled: () => props.enableUserTags && !!props.userTagContext,
+  invalidTags: invalidUserTags
+})
 
 // Names of people tagged in this editor session, by UID. It's per instance and outlives the dropdown, so a tag picked
 // here keeps its name even though it isn't in taggedUsers until the note is saved and reloaded. Not reactive: only the
@@ -494,6 +529,10 @@ const onEditorReady = editorInstance => {
   configureLinkFormFocus()
   manageToolbarFocus()
   if (props.enableUserTags) {
+    // A new tag of a UID already rejected needs its own mark, so re-mark after every edit. Marking changes no data, so this
+    // listener never triggers itself.
+    editorInstance.model.document.on('change:data', refreshInvalidUserTagMarks)
+    refreshInvalidUserTagMarks()
     // Pass the raw editor: the glue keeps it, and a reactive proxy would hand CKEditor wrapped objects.
     detachUserTags = attachUserTagAutocomplete(editorInstance, {
       allowBareMarker: isBatchNote,
@@ -516,6 +555,40 @@ const registerPopupListener = () => {
   balloonPanelView.off('change:isVisible', onChangePopoverVisible)
   balloonPanelView.on('change:isVisible', onChangePopoverVisible)
 }
+
+/* Rejected user tags: marked in the text and described by the warning under the editor. */
+
+// Draws a wavy underline and an icon on each rejected tag, so the author can find it without relying on color alone.
+const refreshInvalidUserTagMarks = () => {
+  if (editor.value && props.enableUserTags) {
+    markInvalidUserTags(toRaw(editor.value), new Set(invalidUserTags.value.map(tag => tag.uid)))
+  }
+}
+
+// Ties the textbox to the warning, so a screen reader reading the editor also hears which tags must go.
+const syncInvalidUserTagAria = () => {
+  const textbox = editor.value?.ui.view.editable.element
+  if (!textbox || !props.enableUserTags) {
+    return
+  }
+  const describedBy = (textbox.getAttribute('aria-describedby') || '').split(' ').filter(id => id && id !== userTagWarningId.value)
+  if (invalidUserTags.value.length) {
+    textbox.setAttribute('aria-describedby', [...describedBy, userTagWarningId.value].join(' '))
+    textbox.setAttribute('aria-invalid', 'true')
+  } else {
+    if (describedBy.length) {
+      textbox.setAttribute('aria-describedby', describedBy.join(' '))
+    } else {
+      textbox.removeAttribute('aria-describedby')
+    }
+    textbox.removeAttribute('aria-invalid')
+  }
+}
+
+watch(invalidUserTags, () => {
+  refreshInvalidUserTagMarks()
+  syncInvalidUserTagAria()
+})
 
 /* User tag ("@") autocomplete. user-tags.ts spots "@text" and handles the keys; this component owns the dropdown. */
 
@@ -817,6 +890,21 @@ watch(tagIsVisible, isVisible => {
   box-decoration-break: clone;
   color: #0b61a4;
   font-weight: normal;
+}
+/* A tag the backend would reject (see markInvalidUserTags in user-tags.ts). Shape marks it, not just color: a wavy
+   underline and a warning sign after the name. The sign has an empty text alternative because the warning under the editor
+   already says who and why. #b00020 is about 6:1 on the chip and 7:1 on white, above the 3:1 needed for graphics. */
+.ck.ck-content .user-tag-invalid {
+  text-decoration: underline wavy #b00020;
+  text-decoration-skip-ink: none;
+  text-underline-offset: 0.2em;
+}
+.ck.ck-content .user-tag-invalid::after {
+  color: #b00020;
+  content: '\26A0\FE0E';
+  content: '\26A0\FE0E' / '';
+  margin-left: 0.15em;
+  pointer-events: none;
 }
 .ck-content ul {
   padding-left: 25px !important;

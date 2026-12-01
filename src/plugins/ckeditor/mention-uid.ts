@@ -17,7 +17,7 @@ import {
   type ViewElement,
   ViewUpcastWriter
 } from 'ckeditor5'
-import {USER_TAG_HINT_MARKER} from '@/plugins/ckeditor/user-tags'
+import {USER_TAG_HINT_MARKER, USER_TAG_INVALID_MARKER} from '@/plugins/ckeditor/user-tags'
 import {alertScreenReader} from '@/lib/utils'
 
 /*
@@ -54,6 +54,9 @@ export default class MentionUid extends Plugin {
     // user-tags.ts marks a bare "@" while the author is about to type a name. Editing view only, so the mark never reaches
     // the saved body; RichTextEditor's CSS draws the gray "name" hint after it.
     this.editor.conversion.for('editingDowncast').markerToHighlight({model: USER_TAG_HINT_MARKER, view: {classes: 'user-tag-hint'}})
+    // RichTextEditor marks each tag the backend would reject (markInvalidUserTags in user-tags.ts). Editing view only, like the
+    // hint, so the mark is never saved.
+    this.editor.conversion.for('editingDowncast').markerToHighlight({model: USER_TAG_INVALID_MARKER, view: {classes: 'user-tag-invalid'}})
   }
 
   // The name lookup RichTextEditor puts in config. Without it, every UID counts as unknown and pasted text is kept.
