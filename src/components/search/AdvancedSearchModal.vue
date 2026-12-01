@@ -550,6 +550,8 @@ const search = () => {
     if (searchStore.includeNotes) {
       if (searchStore.postedBy === 'you') {
         query.advisorCsid = currentUser.csid
+        // With the UID in hand, the server has no need to look it up in CalNet to find the user's BOA-authored notes.
+        query.advisorUid = currentUser.uid
       } else if (searchStore.author) {
         query.advisorCsid = searchStore.author.sid
         query.advisorUid = searchStore.author.uid

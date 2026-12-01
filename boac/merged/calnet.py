@@ -23,7 +23,6 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 ENHANCEMENTS, OR MODIFICATIONS.
 """
 
-from boac.api.errors import InternalServerError
 from boac.externals import calnet
 from boac.lib.berkeley import BERKELEY_DEPT_CODE_TO_NAME
 from boac.models.json_cache import fetch_bulk, insert_row, stow
@@ -46,59 +45,27 @@ def get_calnet_user_for_uid(app, uid, force_feed=True, skip_expired_users=False)
     }
 
 
-@stow('calnet_user_for_csid_{csid}')
-def get_calnet_user_for_csid(app, csid):
-    for search_expired in (False, True):
-        persons = calnet.client(app).search_csids([csid], search_expired)
-        if persons:
-            break
-    return {
-        **_calnet_user_api_feed(persons[0] if len(persons) else None),
-        'csid': csid,
-    }
-
-
 def get_calnet_users_for_uids(app, uids):
-    return _get_calnet_users(app, 'uid', uids)
-
-
-def get_calnet_users_for_csids(app, csids):
-    return _get_calnet_users(app, 'csid', csids)
+    cached_users = fetch_bulk([f'calnet_user_for_uid_{uid}' for uid in uids])
+    users_by_uid = {k.replace('calnet_user_for_uid_', ''): v for k, v in cached_users.items()}
+    uncached_uids = [u for u in uids if u not in users_by_uid]
+    calnet_results = calnet.client(app).search_uids(uncached_uids)
+    # Cache rows individually so that an isolated conflict doesn't sink the rest of the update.
+    for uid in uncached_uids:
+        calnet_result = next((r for r in calnet_results if r['uid'] == uid), None)
+        feed = {
+            **_calnet_user_api_feed(calnet_result),
+            'uid': uid,
+        }
+        insert_row(f'calnet_user_for_uid_{uid}', feed)
+        users_by_uid[uid] = feed
+    return users_by_uid
 
 
 def get_csid_for_uid(app, uid):
     user_feed = get_calnet_user_for_uid(app, uid)
     if user_feed:
         return user_feed.get('csid')
-
-
-def get_uid_for_csid(app, csid):
-    user_feed = get_calnet_user_for_csid(app, csid)
-    if user_feed:
-        return user_feed.get('uid')
-
-
-def _get_calnet_users(app, id_type, ids):
-    cached_users = fetch_bulk([f'calnet_user_for_{id_type}_{_id}' for _id in ids])
-    users_by_id = {k.replace(f'calnet_user_for_{id_type}_', ''): v for k, v in cached_users.items()}
-    uncached_ids = [c for c in ids if c not in users_by_id]
-    calnet_client = calnet.client(app)
-    if id_type == 'uid':
-        calnet_results = calnet_client.search_uids(uncached_ids)
-    elif id_type == 'csid':
-        calnet_results = calnet_client.search_csids(uncached_ids)
-    else:
-        raise InternalServerError(f'get_calnet_users: {id_type} is an invalid id type')
-    # Cache rows individually so that an isolated conflict doesn't sink the rest of the update.
-    for _id in uncached_ids:
-        calnet_result = next((r for r in calnet_results if r[id_type] == _id), None)
-        feed = {
-            **_calnet_user_api_feed(calnet_result),
-            id_type: _id,
-        }
-        insert_row(f'calnet_user_for_{id_type}_{_id}', feed)
-        users_by_id[_id] = feed
-    return users_by_id
 
 
 def _calnet_user_api_feed(person):

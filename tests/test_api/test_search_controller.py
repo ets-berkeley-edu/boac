@@ -535,7 +535,7 @@ class TestNoteSearch:
             client,
             'Brigitte',
             notes=True,
-            note_options={'advisorCsid': '800700600'},
+            note_options={'advisorCsid': '800700600', 'advisorUid': '1133399'},
         )
         self._assert(api_json, note_count=1, note_ids=['11667051-00001'])
 
@@ -546,7 +546,7 @@ class TestNoteSearch:
             client,
             'Academic',
             notes=True,
-            note_options={'advisorCsid': '800700600'},
+            note_options={'advisorCsid': '800700600', 'advisorUid': '1133399'},
         )
         self._assert(api_json, note_count=1, note_ids=['11667051-139362'])
 
@@ -557,7 +557,7 @@ class TestNoteSearch:
             client,
             'Buyer beware',
             notes=True,
-            note_options={'advisorCsid': '800700600'},
+            note_options={'advisorCsid': '800700600', 'advisorUid': '1133399'},
         )
         self._assert(api_json, note_count=1, note_ids=['11667051-20190801112456'])
 
@@ -568,7 +568,7 @@ class TestNoteSearch:
             client,
             '',
             notes=True,
-            note_options={'advisorCsid': '800700600'},
+            note_options={'advisorCsid': '800700600', 'advisorUid': '1133399'},
         )
         self._assert(api_json, note_count=3)
 

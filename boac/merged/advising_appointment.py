@@ -33,7 +33,7 @@ from boac.externals import data_loch
 from boac.lib.berkeley import BERKELEY_DEPT_CODE_TO_NAME
 from boac.lib.sis_advising import get_sis_advising_attachments, get_sis_advising_topics, resolve_sis_created_at, resolve_sis_updated_at
 from boac.lib.util import get_benchmarker, join_if_present, search_result_text_snippet, to_iso_format
-from boac.merged.calnet import get_calnet_users_for_csids, get_uid_for_csid
+from boac.merged.advisor_attributes import add_advisor_attributes
 from boac.models.appointment_read import AppointmentRead
 from boac.models.authorized_user import AuthorizedUser
 
@@ -52,6 +52,8 @@ def get_advising_appointments(sid):
     appointments_by_id.update(get_ycbm_advising_appointments(sid))
     if not appointments_by_id.values():
         return None
+    # Legacy advisors arrive without role or department. One loch query fills them in for the whole timeline.
+    add_advisor_attributes([appointment.get('advisor') for appointment in appointments_by_id.values()], role_key='title')
     appointments_read = AppointmentRead.get_appointments_read_by_user(current_user.get_id(), appointments_by_id.keys())
     for appointment_read in appointments_read:
         appointment_feed = appointments_by_id.get(appointment_read.appointment_id)
@@ -141,7 +143,6 @@ def search_advising_appointments(
 ):
     benchmark = get_benchmarker('search_advising_appointments')
     benchmark('begin')
-    advisor_uid = get_uid_for_csid(app, advisor_csid) if (not advisor_uid and advisor_csid) else advisor_uid
 
     benchmark('begin loch appointments query')
     loch_results = data_loch.search_advising_appointments(
@@ -225,25 +226,17 @@ def appointment_to_compatible_json(appointment, topics=(), attachments=None, eve
     return api_json
 
 
-def _parse_appointment_comment_search_result(row, advisor_feed, search_phrase):
+def _parse_appointment_comment_search_result(row, search_phrase):
     parent_appointment_id = row.get('appointment_id')
-    # For appointment comments, prefer BOA over CalNet for advisor data
-    advisor_name =  row.get('advisor_name') or advisor_feed.get('name') or join_if_present(
-        ' ',
-        [advisor_feed.get('firstName'), advisor_feed.get('lastName')],
-    )
-    advisor_role = row.get('advisor_role') or advisor_feed.get('title')
-    advisor_uid = row.get('advisor_uid') or advisor_feed.get('uid')
-    advisor_dept_codes = row.get('advisor_dept_codes') or [d['deptCode'] for d in advisor_feed.get('departments', {})]
     return {
         'kind': 'commentOnAppointment',
         'id': row.get('boa_id'),
         'advisor': {
-            'deptCodes': advisor_dept_codes,
-            'name': advisor_name,
-            'role': advisor_role,
+            'deptCodes': row.get('advisor_dept_codes') or [],
+            'name': row.get('advisor_name'),
+            'role': row.get('advisor_role'),
             'sid': row.get('advisor_sid'),
-            'uid': advisor_uid,
+            'uid': row.get('advisor_uid'),
         },
         'createdAt': to_iso_format(row.get('created_at')),
         'updatedAt': to_iso_format(row.get('updated_at')),
@@ -265,23 +258,12 @@ def _parse_appointments_search_results(search_results, search_phrase):
     appointments_feed = []
     if not search_results:
         return appointments_feed
-    sids = list(set([row.get('advisor_sid') for row in search_results if row.get('advisor_sid') is not None]))
-    calnet_advisor_feeds = get_calnet_users_for_csids(app, sids)
     for row in search_results:
-        advisor_sid = row.get('advisor_sid')
-        advisor_feed = calnet_advisor_feeds.get(advisor_sid, {})
-
         if row.get('boa_id'):
-            appointment_comment = _parse_appointment_comment_search_result(row, advisor_feed, search_phrase)
+            appointment_comment = _parse_appointment_comment_search_result(row, search_phrase)
             if appointment_comment:
                 appointments_feed.append(appointment_comment)
         else:
-            # For legacy appointments, prefer CalNet over the legacy system for advisor data
-            advisor_name = advisor_feed.get('name') or join_if_present(' ', [advisor_feed.get('firstName'), advisor_feed.get('lastName')]) \
-                or row.get('advisor_name')
-            advisor_role = advisor_feed.get('title') or row.get('advisor_role')
-            advisor_uid = advisor_feed.get('uid') or row.get('advisor_uid')
-            advisor_dept_codes = [d['deptCode'] for d in advisor_feed.get('departments', {})]
             body = row.get('body') or ''
             details =  join_if_present(
                 ' ' if body.endswith(('.', '?', '!')) else ', ',
@@ -290,12 +272,12 @@ def _parse_appointments_search_results(search_results, search_phrase):
             appointments_feed.append({
                 'kind': 'appointment',
                 'id': row.get('appointment_id'),
+                # Nessie fills in advisor name and UID when it indexes appointments. Role and department codes are not
+                # part of legacy appointment search results.
                 'advisor': {
-                    'deptCodes': advisor_dept_codes,
-                    'name': advisor_name,
-                    'role': advisor_role,
-                    'sid': advisor_sid,
-                    'uid': advisor_uid,
+                    'name': row.get('advisor_name'),
+                    'sid': row.get('advisor_sid'),
+                    'uid': row.get('advisor_uid'),
                 },
                 'createdAt': resolve_sis_created_at(row),
                 'details': details,

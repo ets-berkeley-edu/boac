@@ -1,14 +1,6 @@
 <template>
   <div>
-    <v-progress-linear
-      v-if="isLoading"
-      color="primary"
-      height="2"
-      indeterminate
-      size="x-small"
-    />
     <v-tooltip
-      v-if="!isLoading"
       :id="`${idPrefix}-author-details`"
       attach
       close-delay="500"
@@ -84,11 +76,10 @@
 
 <script setup lang="ts">
 import {computed, onMounted, ref} from 'vue'
-import {map, orderBy, replace} from 'lodash'
+import {map, orderBy, replace, size} from 'lodash'
 import {mdiInformation, mdiOpenInNew} from '@mdi/js'
 import {capitalizeAllWords, oxfordJoin} from '@/lib/utils'
 import {findPeerAdvisingDepartment, getBoaUserRoles} from '@/lib/berkeley-department'
-import {getCalnetProfileByCsid, getCalnetProfileByUid} from '@/api/user'
 import {useContextStore} from '@/stores/context'
 
 const props = defineProps({
@@ -115,7 +106,6 @@ const props = defineProps({
 
 const departments = ref(orderBy(map(props.author.departments, 'deptName')))
 const email = ref()
-const isLoading = ref(true)
 const name = ref()
 const role = ref()
 const contextStore = useContextStore()
@@ -123,35 +113,19 @@ const peerAdvisingDepartment = ref()
 const showPeerAdvisorLink = computed(() => contextStore.currentUser.isAdmin && props.peerAdvisingDepartmentId && props.author.uid && name.value)
 
 onMounted(() => {
+  // The timeline feed already carries the author's name, role and department, so nothing is fetched here.
   setAuthorDetails(props.author.uid === contextStore.currentUser.uid ? contextStore.currentUser : props.author)
-  if (!name.value || !role.value) {
-    loadAuthorDetails()
-  } else {
-    isLoading.value = false
-  }
   if (props.peerAdvisingDepartmentId) {
     peerAdvisingDepartment.value = findPeerAdvisingDepartment(props.peerAdvisingDepartmentId)
   }
 })
-
-const loadAuthorDetails = () => {
-  if (props.author.uid) {
-    getCalnetProfileByUid(props.author.uid)
-      .then(setAuthorDetails)
-      .finally(() => isLoading.value = false)
-  } else if (props.author.sid) {
-    getCalnetProfileByCsid(props.author.sid)
-      .then(setAuthorDetails)
-      .finally(() => isLoading.value = false)
-  }
-}
 
 const setAuthorDetails = author => {
   email.value = author.email
   name.value = author.name
   role.value = author.role || author.title
   departments.value = orderBy(map(author.departments, 'deptName'))
-  if (!role.value && author.departments.length) {
+  if (!role.value && size(author.departments)) {
     role.value = oxfordJoin(getBoaUserRoles(author.departments[0]))
   }
 }

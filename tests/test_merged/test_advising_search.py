@@ -378,7 +378,7 @@ class TestSearchAdvisingNote:
             total_note_count = wide_response['totalNoteCount']
             assert len(notes) == 4
             assert total_note_count == 4
-            narrow_response = search_advising_notes(search_phrase='Brigitte', author_csid=joni['sid'])
+            narrow_response = search_advising_notes(search_phrase='Brigitte', author_uid=joni['uid'], author_csid=joni['sid'])
             notes = narrow_response['notes']
             total_note_count = narrow_response['totalNoteCount']
             assert len(notes) == 2
@@ -386,6 +386,9 @@ class TestSearchAdvisingNote:
             new_note, legacy_note = notes[0], notes[1]
             assert new_note['advisorUid'] == joni['uid']
             assert legacy_note['advisorSid'] == joni['sid']
+            # A BOA note records its author's UID and no SID, so a CSID alone matches only the legacy note.
+            csid_only_response = search_advising_notes(search_phrase='Brigitte', author_csid=joni['sid'])
+            assert [n['id'] for n in csid_only_response['notes']] == [legacy_note['id']]
 
     def test_search_advising_notes_narrowed_by_student(self, app):
         """Narrows results for both new and legacy advising notes by student SID."""
@@ -572,17 +575,10 @@ def _create_coe_advisor_note(
     std_commit(allow_test_environment=True)
 
 
-def _advisor_uids(department_codes, advisor_uid, advisor_sid):
-    """Department codes, when present, take precedence over an individual advisor UID."""
+def _advisor_uids(department_codes, advisor_uid):
+    """Department codes, when present, take precedence over an individual advisor UID. An advisor SID is never resolved to a UID."""
     if not department_codes:
-        if advisor_uid:
-            return {advisor_uid}
-        if advisor_sid:
-            return {row['ldap_uid'] for row in data_loch.safe_execute_rds(
-                'SELECT ldap_uid FROM sis_data.basic_attributes WHERE sid = %(sid)s',
-                sid=advisor_sid,
-            )}
-        return set()
+        return {advisor_uid} if advisor_uid else set()
     uids = set()
     for dept_code in department_codes:
         dept = UniversityDept.find_by_dept_code(dept_code)
@@ -627,8 +623,8 @@ class _ExpectedNoteIds(ExpectedSearchResults):
             datetime_to=None,
     ):
         advisor_uids = self._cached(
-            'advisor_uids', department_codes, author_uid, author_csid,
-            compute=lambda: _advisor_uids(department_codes, author_uid, author_csid),
+            'advisor_uids', department_codes, author_uid,
+            compute=lambda: _advisor_uids(department_codes, author_uid),
         )
         note_ids = []
 
@@ -645,7 +641,8 @@ class _ExpectedNoteIds(ExpectedSearchResults):
                 not row['is_private']
                 and (not boa_note_text_matches or row['id'] in boa_note_text_matches)
                 and (not boa_topic_matches or row['id'] in boa_topic_matches)
-                and (not advisor_uids or row['advisor_uid'] in advisor_uids)
+                # BOA notes carry a UID and no SID, so an author CSID without a UID matches none of them.
+                and (not (advisor_uids or author_csid) or row['advisor_uid'] in advisor_uids)
                 and (not student_csid or row['student_sid'] == student_csid)
                 and (row['student_sid'] in self.all_student_sids)
                 and in_date_range(row['updated_at'], datetime_from, datetime_to)

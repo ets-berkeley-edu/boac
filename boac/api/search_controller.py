@@ -47,7 +47,6 @@ from boac.merged.admitted_student import search_for_admitted_students
 from boac.merged.advising_appointment import search_advising_appointments
 from boac.merged.advising_eform import search_advising_eforms
 from boac.merged.advising_search import search_advising_notes
-from boac.merged.calnet import get_uid_for_csid
 from boac.merged.sis_terms import current_term_id
 from boac.merged.student import search_for_students
 from boac.models.alert import Alert
@@ -244,9 +243,6 @@ def _appointments_search(search_phrase, params):
     if not len(search_phrase) and not (advisor_uid or advisor_csid or student_csid or topic or date_from or date_to):
         raise BadRequestError('Invalid or empty search input')
 
-    if advisor_csid and not advisor_uid:
-        advisor_uid = get_uid_for_csid(app, advisor_csid)
-
     if date_from:
         try:
             datetime_from = util.localized_timestamp_to_utc(f'{date_from}T00:00:00')
@@ -299,9 +295,6 @@ def _eform_search(search_phrase, params):
             'eforms': [],
             'totalEformCount': 0,
         }
-
-    if advisor_csid and not advisor_uid:
-        advisor_uid = get_uid_for_csid(app, advisor_csid)
 
     if date_from:
         try:

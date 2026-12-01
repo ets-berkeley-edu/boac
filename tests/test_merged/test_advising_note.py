@@ -213,6 +213,22 @@ class TestMergedAdvisingNote:
         assert parse(cs_note['createdAt']) == parse('2017-11-02T12:00:00+00')
         assert parse(cs_note['updatedAt']) == parse('2017-11-02T13:00:00+00')
 
+    def test_sis_note_author_comes_from_nessie_index(self, fake_auth):
+        """Fills in a SIS note's author name and UID from the indexed notes table, with no CalNet lookup."""
+        fake_auth.login(coe_advisor)
+        notes = get_advising_notes('9000000000')
+        authors_by_sid = {n['author']['sid']: n['author'] for n in notes if n['author']['sid']}
+        assert authors_by_sid['700600500']['uid'] == '1133398'
+        assert authors_by_sid['700600500']['name'] == 'Charlie Christian'
+        assert authors_by_sid['600500400']['uid'] == '1133397'
+        assert authors_by_sid['600500400']['name'] == 'Robert Johnson'
+        # Role and department come from the loch's advisor attributes.
+        assert authors_by_sid['600500400']['role'] == 'Undergraduate Academic Advisor'
+        assert [d['deptCode'] for d in authors_by_sid['600500400']['departments']] == ['HOGSP']
+        # An author the loch has no attributes for is left without them.
+        assert not authors_by_sid['700600500']['role']
+        assert not authors_by_sid['700600500']['departments']
+
     def test_stream_zipped_bundle(self, app):
         with mock_sis_note_attachment(app):
             sid = '9000000000'
@@ -242,9 +258,11 @@ class TestMergedAdvisingNote:
             assert csv_rows[0] == """
                 date_created,student_sid,student_name,author_uid,author_csid,author_name,subject,body,topics,attachments,is_private
             """.strip()
-            assert csv_rows[1] == """
-                2017-11-02,9000000000,Wolfgang Pauli-O'Rourke,,700600500,,,I am confounded by this confounding student,,dog_eaten_homework.pdf,False
-            """.strip()
-            assert csv_rows[2] == """
-                2017-11-02,9000000000,Wolfgang Pauli-O'Rourke,,600500400,,,Is this student even on campus?,Ne Scéaw,,False
-            """.strip()
+            assert csv_rows[1] == (
+                "2017-11-02,9000000000,Wolfgang Pauli-O'Rourke,1133398,700600500,Charlie Christian,,"
+                'I am confounded by this confounding student,,dog_eaten_homework.pdf,False'
+            )
+            assert csv_rows[2] == (
+                "2017-11-02,9000000000,Wolfgang Pauli-O'Rourke,1133397,600500400,Robert Johnson,,"
+                'Is this student even on campus?,Ne Scéaw,,False'
+            )

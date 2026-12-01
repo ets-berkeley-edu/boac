@@ -72,8 +72,7 @@ Table: `json_cache (id, key varchar UNIQUE, json jsonb, created_at, updated_at)`
 |---|---|---|
 | `current_term_index` | `sis_terms.get_current_term_index()` | `refresh_current_term_index()` at the start of every job |
 | `boa_user_session_{user_id}` | `UserSession.load_user` (`boac/merged/user_session.py`) | `flush_cached_user_session()` (user admin endpoints), login, logout |
-| `calnet_user_for_uid_{uid}` | `merged/calnet.get_calnet_user_for_uid`, `_get_calnet_users` (`insert_row`), `development_db` | `refresh_calnet_attributes()` (current-term job) |
-| `calnet_user_for_csid_{csid}` | `merged/calnet.get_calnet_user_for_csid`, `_get_calnet_users` | nothing |
+| `calnet_user_for_uid_{uid}` | `merged/calnet.get_calnet_user_for_uid`, `get_calnet_users_for_uids` (`insert_row`), `development_db` | `refresh_calnet_attributes()` (current-term job) |
 | `cohort_filter_options_*` (26 keys, incl. `…_academic_plans_for_{owner_uid}`, `…_grading_terms`) | `boac/lib/cohort_utils.py` | `load_filtered_cohort_counts()` (current-term job) |
 | `alert_counts_curated_group_{group_id}_user_{viewer_id}` | `alert_counts_for_curated_group()` (`boac/api/util.py`) | `refresh_alerts()`, plus group edits and dismissals (see `curated-groups.md`) |
 | `job_refresh_term` | `JobProgress` | `GET /api/admin/cachejob/clear`, or the next refresh if unfinished |

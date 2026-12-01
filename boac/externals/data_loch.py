@@ -437,6 +437,15 @@ def extract_valid_sids(sids):
     return safe_execute_rds(sql, sids=sids)
 
 
+def get_advisor_attributes(uids=None, sids=None):
+    if not uids and not sids:
+        return []
+    sql = f"""SELECT uid, sid, first_name, last_name, title, dept_code, email
+        FROM {advisor_schema()}.advisor_attributes
+        WHERE uid = ANY(%(uids)s) OR sid = ANY(%(sids)s)"""
+    return safe_execute_rds(sql, uids=list(uids or []), sids=list(sids or []))
+
+
 def get_academic_standing(sids):
     sql = f"""SELECT acad_standing_status as status, action_date, sid, term_id
         FROM {student_schema()}.academic_standing
@@ -747,13 +756,17 @@ def get_admitted_students_by_sids(offset, sids, limit=None, order_by='last_name'
 
 
 def get_sis_advising_notes(sid):
+    # Nessie resolves each SIS note's advisor name and UID when it indexes notes, so author data needs no CalNet lookup.
     sql = f"""
         SELECT
-            id, sid, advisor_sid, appointment_id, note_category, note_subcategory,
-            created_by, updated_by, note_body, created_at, updated_at
-        FROM {sis_advising_notes_schema()}.advising_notes
-        WHERE sid=%(sid)s
-        ORDER BY created_at, updated_at, id"""
+            a.id, a.sid, a.advisor_sid, a.appointment_id, a.note_category, a.note_subcategory,
+            a.created_by, a.updated_by, a.note_body, a.created_at, a.updated_at,
+            n.advisor_uid AS author_uid,
+            n.advisor_first_name || ' ' || n.advisor_last_name AS author_name
+        FROM {sis_advising_notes_schema()}.advising_notes a
+        LEFT JOIN {advising_notes_schema()}.advising_notes n ON n.id = a.id
+        WHERE a.sid=%(sid)s
+        ORDER BY a.created_at, a.updated_at, a.id"""
     return safe_execute_rds(sql, sid=sid)
 
 
@@ -800,11 +813,15 @@ def get_sis_advising_appointments(sid):
 
 
 def get_ycbm_advising_appointments(sid):
+    # The raw bookings table has only an advisor email. Nessie resolves the advisor's UID and SID from it when indexing
+    # appointments, so take those from the indexed table to let advisor attributes be looked up.
     sql = f"""
         SELECT
-            id, student_sid, title, starts_at, ends_at, cancelled, cancellation_reason, advisor_name, appointment_type, details
-        FROM {advising_appointments_schema()}.ycbm_advising_appointments
-        WHERE student_sid=%(sid)s"""
+            y.id, y.student_sid, y.title, y.starts_at, y.ends_at, y.cancelled, y.cancellation_reason, y.advisor_name,
+            y.appointment_type, y.details, a.advisor_uid, a.advisor_sid
+        FROM {advising_appointments_schema()}.ycbm_advising_appointments y
+        LEFT JOIN {advising_appointments_schema()}.advising_appointments a ON a.id = y.id AND a.created_by = 'YCBM'
+        WHERE y.student_sid=%(sid)s"""
     return safe_execute_rds(sql, sid=sid)
 
 
@@ -1027,6 +1044,9 @@ def search_advising_appointments(
     if advisor_uids:
         uid_advisor_filter = '(a.created_by = ANY(%(advisor_uids)s) OR a.advisor_uid = ANY(%(advisor_uids)s))'
         comment_criteria.append("a.author_uid = ANY(%(advisor_uids)s)")
+    elif advisor_csid:
+        # BOA comments carry the author's UID and no SID, so a CSID alone can match none of them.
+        comment_criteria.append('FALSE')
 
     sid_advisor_filter = 'a.advisor_sid = %(advisor_csid)s' if advisor_csid else None
     if uid_advisor_filter or sid_advisor_filter:
@@ -1193,6 +1213,9 @@ def search_advising_notes(
     if advisor_uids:
         uid_advisor_filter = '(a.created_by = ANY(%(advisor_uids)s) OR a.advisor_uid = ANY(%(advisor_uids)s))'
         boa_criteria.append("a.advisor_uid = ANY(%(advisor_uids)s)")
+    elif author_csid:
+        # BOA notes carry the author's UID and no SID, so a CSID alone can match none of them.
+        boa_criteria.append('FALSE')
 
     sid_advisor_filter = 'a.advisor_sid = %(advisor_csid)s' if author_csid else None
     if uid_advisor_filter or sid_advisor_filter:

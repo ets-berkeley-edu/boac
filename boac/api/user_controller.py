@@ -51,18 +51,6 @@ def my_profile():
     return tolerant_jsonify(get_current_user_profile())
 
 
-@app.route('/api/user/calnet_profile/by_csid/<csid>')
-@advisor_required
-def calnet_profile_by_csid(csid):
-    return tolerant_jsonify(calnet.get_calnet_user_for_csid(app, csid))
-
-
-@app.route('/api/user/calnet_profile/by_uid/<uid>')
-@advisor_required
-def calnet_profile_by_uid(uid):
-    return tolerant_jsonify(calnet.get_calnet_user_for_uid(app, uid))
-
-
 @app.route('/api/user/calnet_profile/by_user_id/<user_id>')
 @advisor_required
 def calnet_profile_by_user_id(user_id):

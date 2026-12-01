@@ -24,7 +24,6 @@ ENHANCEMENTS, OR MODIFICATIONS.
 """
 
 
-from flask import current_app as app
 from flask_login import current_user
 
 from boac.externals import data_loch
@@ -41,7 +40,6 @@ from boac.lib.util import (
     to_iso_format,
 )
 from boac.merged.advising_note import get_note_author_summary
-from boac.merged.calnet import get_calnet_users_for_csids, get_uid_for_csid
 from boac.models.note import Note
 
 
@@ -66,8 +64,6 @@ def search_advising_notes(
 ):
     benchmark = get_benchmarker('search_advising_notes')
     benchmark('begin')
-
-    author_uid = get_uid_for_csid(app, author_csid) if (not author_uid and author_csid) else author_uid
 
     # Our offset calculations are unforuntately fussy because note parsing might reveal notes associated with students no
     # longer in BOA, which we won't include in the feed; so we don't actually know the length of our result set until parsing
@@ -124,13 +120,10 @@ def search_advising_notes(
             if len(search_results['rows']):
                 benchmark(f'begin combined local and external notes parsing (iteration {notes_query_iteration})')
                 students_by_sid = {r.get('student_sid'): r for r in search_results['rows']}
-                advisor_sids = list(set([row.get('advisor_sid') for row in search_results['rows'] if row.get('advisor_sid') is not None]))
-                advisors_by_sid = get_calnet_users_for_csids(app, advisor_sids)
                 _parse_note_search_results(
                     search_phrase,
                     search_results,
                     students_by_sid,
-                    advisors_by_sid,
                     notes_feed,
                 )
                 benchmark(f'end combined local and external notes parsing (iteration {notes_query_iteration})')
@@ -144,10 +137,7 @@ def search_advising_notes(
         'totalNoteCount': total_matching_count,
     }
 
-def _external_note_to_search_result(note, search_phrase, advisor_feed):
-    advisor_name = None
-    if advisor_feed:
-        advisor_name = advisor_feed.get('name') or join_if_present(' ', [advisor_feed.get('first_name'), advisor_feed.get('last_name')])
+def _external_note_to_search_result(note, search_phrase):
     note_body = (note.get('note_body') or '').strip() or join_if_present(', ', [note.get('note_category'), note.get('note_subcategory')])
     return {
         'id': note.get('id'),
@@ -155,7 +145,8 @@ def _external_note_to_search_result(note, search_phrase, advisor_feed):
         'studentUid': note.get('uid'),
         'studentName': join_if_present(' ', [note.get('first_name'), note.get('last_name')]),
         'advisorSid': note.get('advisor_sid'),
-        'advisorName': advisor_name or join_if_present(' ', [note.get('advisor_first_name'), note.get('advisor_last_name')]),
+        # Nessie fills in advisor name and UID when it indexes the notes, so no CalNet lookup is needed here.
+        'advisorName': join_if_present(' ', [note.get('advisor_first_name'), note.get('advisor_last_name')]),
         'noteSnippet': search_result_text_snippet(note_body, search_phrase),
         'createdAt': resolve_sis_created_at(note),
         'updatedAt': resolve_sis_updated_at(note),
@@ -212,7 +203,7 @@ def _parse_peer_advising_note_search_results(notes_and_comments, cutoff, student
             break
     return notes_json
 
-def _parse_note_search_results(search_phrase, search_results, students_by_sid, advisors_by_sid, notes_feed):
+def _parse_note_search_results(search_phrase, search_results, students_by_sid, notes_feed):
     for note in search_results['rows']:
         if note['id'].startswith('boa-'):
             local_note = {
@@ -225,6 +216,5 @@ def _parse_note_search_results(search_phrase, search_results, students_by_sid, a
             if student_row:
                 notes_feed.append(_local_note_to_search_result(local_note, sid, search_phrase, student_row))
         else:
-            advisor_feed = advisors_by_sid.get(note.get('advisor_sid'))
-            notes_feed.append(_external_note_to_search_result(note, search_phrase, advisor_feed))
+            notes_feed.append(_external_note_to_search_result(note, search_phrase))
 

@@ -75,17 +75,6 @@ class Client:
             auto_bind=ldap3.AUTO_BIND_TLS_BEFORE_BIND,
         )
 
-    def search_csids(self, csids, search_expired=False):
-        csids = [csid for csid in csids if str(csid).isdigit()]
-        all_out = []
-        for i in range(0, len(csids), BATCH_QUERY_MAXIMUM):
-            csids_batch = csids[i:i + BATCH_QUERY_MAXIMUM]
-            with self.connect() as conn:
-                search_filter = self._ldap_search_filter(csids_batch, 'berkeleyeducsid', search_expired)
-                entries = self._ldap_search(conn, search_filter)
-                all_out += [_attributes_to_dict(entry, search_expired) for entry in entries]
-        return all_out
-
     def search_uids(self, uids, search_expired=False):
         uids = [uid for uid in uids if str(uid).isdigit()]
         all_out = []

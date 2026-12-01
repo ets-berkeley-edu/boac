@@ -179,39 +179,30 @@ class TestMyCuratedGroups:
         next((c for c in curated_groups if c['name'] == "My 'admitted_students' group"), False)
 
 
-class TestCalnetProfileByUid:
+class TestCalnetProfileByUserId:
     """Calnet Profile API."""
 
-    def test_user_by_uid_not_authenticated(self, client):
-        """Get user_by_uid returns 401 when user is not authenticated."""
+    def test_user_by_user_id_not_authenticated(self, client):
+        """Get user_by_user_id returns 401 when user is not authenticated."""
         user = AuthorizedUser.find_by_uid(asc_advisor_uid)
-        response = client.get(f'/api/user/calnet_profile/by_uid/{user.uid}')
+        response = client.get(f'/api/user/calnet_profile/by_user_id/{user.id}')
         assert response.status_code == 401
 
-    def test_user_by_uid(self, client, fake_auth):
+    def test_user_by_user_id(self, client, fake_auth):
         """Advisor can view CalNet profile of another user."""
         current_user = AuthorizedUser.find_by_uid(coe_advisor_uid)
         fake_auth.login(current_user.uid)
 
         target_user = AuthorizedUser.find_by_uid(asc_advisor_uid)
-        response = client.get(f'/api/user/calnet_profile/by_uid/{target_user.uid}')
-        assert response.status_code == 200
-        assert response.json['uid'] == target_user.uid
         response = client.get(f'/api/user/calnet_profile/by_user_id/{target_user.id}')
         assert response.status_code == 200
         assert response.json['uid'] == target_user.uid
 
-    def test_user_by_csid_not_authenticated(self, client):
-        """Get user_by_csid returns 401 when user is not authenticated."""
-        response = client.get(f'/api/user/calnet_profile/by_csid/{81067873}')
-        assert response.status_code == 401
-
-    def test_user_by_csid(self, client, fake_auth):
-        """Delivers CalNet profile."""
-        fake_auth.login(admin_uid)
-        response = client.get(f'/api/user/calnet_profile/by_csid/{81067873}')
-        assert response.status_code == 200
-        assert response.json['csid'] == '81067873'
+    def test_user_by_user_id_not_found(self, client, fake_auth):
+        """Returns 404 when no user has the id."""
+        fake_auth.login(coe_advisor_uid)
+        response = client.get('/api/user/calnet_profile/by_user_id/999999')
+        assert response.status_code == 404
 
 
 class TestUserByUid:
