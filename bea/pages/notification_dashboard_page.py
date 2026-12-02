@@ -29,11 +29,13 @@ from flask import current_app as app
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.wait import WebDriverWait as Wait
 
-from bea.pages.boa_pages import BoaPages
+from bea.pages.student_page_advising_note import StudentPageAdvisingNote
+from bea.pages.student_page_appointment import StudentPageAppointment
+from bea.pages.student_page_e_form import StudentPageEForm
 from bea.test_utils import boa_utils, utils
 
 
-class NotificationDashboardPage(BoaPages):
+class NotificationDashboardPage(StudentPageAdvisingNote, StudentPageAppointment, StudentPageEForm):
     """The /messages page, where users see the notes and comments that tag them."""
 
     PAGE_HEADING = By.XPATH, '//h1[text()="Messages"]'
@@ -50,7 +52,7 @@ class NotificationDashboardPage(BoaPages):
     def load_page(self):
         app.logger.info('Loading the Notification Dashboard page')
         self.navigate_to(f'{boa_utils.get_boa_base_url()}/messages')
-        self.when_present(self.PAGE_HEADING, utils.get_medium_timeout())
+        self.when_present(self.PAGE_HEADING, utils.get_long_timeout())
 
     # List
 

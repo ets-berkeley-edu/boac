@@ -254,7 +254,7 @@
 </template>
 
 <script setup lang="ts">
-import {computed, onMounted, ref, watch} from 'vue'
+import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {DateTime} from 'luxon'
 import {filter, find, findIndex, get, includes, intersection, isEmpty, last, map, noop, orderBy, reject, size} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
@@ -287,6 +287,7 @@ const hasMorePages = computed(() => {
 const inboxPage = ref({loaded: 0, total: 0})
 const isFetchingMore = ref(false)
 const isLoading = ref(false)
+const isSaving = ref(false)
 const notifications = ref(undefined)
 const selectedNotification = ref(undefined)
 const selectedMessage = computed(() => get(selectedNotification.value, 'object'))
@@ -311,10 +312,14 @@ contextStore.loadingStart()
 
 onMounted(() => {
   refreshList().then(() => {
-    contextStore.setEventHandler('note-updated', refreshList)
     contextStore.loadingComplete()
   })
+  contextStore.setEventHandler('comment-added', onSaveComment)
+  contextStore.setEventHandler('comment-updated', onSaveComment)
+  contextStore.setEventHandler('note-updated', onSaveComment)
 })
+
+onUnmounted(() => contextStore.removeEventHandler('note-updated'))
 
 watch(filtersApplied, () => {
   if (selectedNotification.value && !includes(filteredNotifications.value, selectedNotification.value)) {
@@ -413,6 +418,20 @@ const moveBetweenLists = notification => {
   putFocusNextTick(neighbor ? `${neighbor.objectType}-${neighbor.id}-select-btn` : 'toggle-archive-btn')
 }
 
+const onSaveComment = comment => {
+  const commentParentId = comment.parentNoteId || comment.parentId
+  isSaving.value = true
+  if (commentParentId === get(selectedNotification.value, 'object.id')) {
+    const index = findIndex(selectedNotification.value.object.comments, {id: comment.id})
+    if (index >= 0) {
+      selectedNotification.value.object.comments.splice(index, 1, comment)
+    } else {
+      selectedNotification.value.object.comments.push(comment)
+    }
+  }
+  refreshList().then(() => isSaving.value = false)
+}
+
 const onToggleArchive = () => {
   showingArchive.value = !showingArchive.value
   if (showingArchive.value && !archivedNotifications.value) {
@@ -425,7 +444,6 @@ const onToggleArchive = () => {
 }
 
 const permalinkAnchor = notification => {
-  // Matches the element ids on the student timeline: the message's row, or the comment's row inside it.
   const message = notification.object
   const messageAnchor = `timeline-${message.type}-${message.id}`
   const isTagInNote = notification.objectType === 'note' && notification.objectId === message.id
@@ -437,15 +455,20 @@ const refreshList = () => {
   return listUserTags(0).then(data => {
     notifications.value = filter(data.notifications, 'object')
     inboxPage.value = {loaded: size(data.notifications), total: data.totalCount}
+    if (selectedNotification.value) {
+      selectedNotification.value = find(notifications.value, {id: selectedNotification.value.id})
+    }
   }).finally(() => isLoading.value = false)
 }
 
 const showDetail = notification => {
   selectedNotification.value = notification
-  markUserTagRead(notification.id).then(data => {
-    notification.readByUser = data.readByUser
-    currentUser.myUnreadMessageCount = data.myUnreadMessageCount
-  })
+  if (!notification.readByUser) {
+    markUserTagRead(notification.id).then(data => {
+      notification.readByUser = data.readByUser
+      currentUser.myUnreadMessageCount = data.myUnreadMessageCount
+    })
+  }
 }
 
 const showMore = () => {
