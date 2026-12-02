@@ -93,6 +93,7 @@ def _get_page_of_user_tags(archived, key):
     user_tags = UserTag.get_all_for_user(user_id, archived=archived, limit=limit, offset=offset)
     return {
         key: _build_notifications_feed(user_tags),
+        'pageSize': limit,
         'totalCount': UserTag.count_for_user(user_id, archived=archived),
     }
 
