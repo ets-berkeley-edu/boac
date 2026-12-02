@@ -13,7 +13,7 @@ Related docs: SQL rules are in the Database access section of `boac/CLAUDE.md`. 
 | AWS STS | `externals/aws.py` | Assumed-role credentials for every S3, SQS and SES client | `AWS_APP_ROLE_ARN` | moto (`fake_aws`) |
 | S3 | `externals/s3.py` (boto3, smart_open) | Note, comment, and template attachments; legacy SIS and EOP attachments; student photos | `AWS_REGION`, `DATA_LOCH_S3_*`, `PHOTO_SIGNED_URL_EXPIRES_IN_SECONDS` | moto buckets from `tests/util.py` |
 | SQS | `externals/sqs.py` (boto3) | Change messages for notes, note topics, and comments | `AWS_SQS_QUEUE_URL`, `AWS_REGION` | moto queue from `fake_aws` |
-| SES | `externals/ses.py` (boto3) | Email notifications to people tagged in a note or comment (`boac/merged/user_tag_notification.py`) | `EMAIL_SENDER_NAME`, `EMAIL_SENDER_ADDRESS`, `USER_TAG_NOTIFICATIONS_ENABLED`, `BOA_URL`, `AWS_REGION` | moto, through `fake_aws` |
+| SES | `externals/ses.py` (boto3) | Email notifications to people tagged in a note or comment (`boac/jobs/user_tag_notification.py`) | `EMAIL_SENDER_NAME`, `EMAIL_SENDER_ADDRESS`, `EMAIL_TEST_MODE`, `EMAIL_TEST_RECIPIENT_ADDRESS`, `BOA_URL`, `AWS_REGION` | moto, through `fake_aws` |
 | CAS | `auth_controller.py` (python-cas `CASClientV3`) | SSO login and logout URLs, ticket validation | `CAS_SERVER` | `mock.patch.object(cas.CASClientV3, 'verify_ticket')` in `test_auth_controller.py` |
 | Google Analytics | `src/lib/ga.ts` (vue-gtag) | Frontend usage events | `GA_MEASUREMENT_ID` (sent as `gaMeasurementId` by `/api/config`) | None; off when the setting is empty |
 
@@ -77,14 +77,24 @@ In `test` and `demo` (`BOAC_ENV`), a loch function decorated with `@fixture('loc
 
 `send_email(recipient_address, subject, html_body, text_body)` sends one multipart message with SES `send_email`, from `EMAIL_SENDER_NAME <EMAIL_SENDER_ADDRESS>` (defaults `BOA` and `do.not.reply@boa.berkeley.edu`). The sender address must be a verified SES identity, and the assumed role (`AWS_APP_ROLE_ARN`) needs `ses:SendEmail`. A rejected message (throttling, an unverified sender) raises botocore's `ClientError` to the caller.
 
-The only sender is the user tag notification job, `run_user_tag_notifications()` in `boac/merged/user_tag_notification.py`. The scheduler loop (`boac/lib/background.py`) runs it every `BACKGROUND_TASK_LOOP_INTERVAL` seconds, but only when `USER_TAG_NOTIFICATIONS_ENABLED` is true (default false, so a development or QA copy of the database never mails real people). The job runs under `bg_execute`'s advisory lock and:
+**Test mode decides who gets the mail.** `EMAIL_TEST_MODE` defaults to `True`, so a development or QA copy of the database never mails real people:
+
+| `EMAIL_TEST_MODE` | `EMAIL_TEST_RECIPIENT_ADDRESS` | Result |
+|---|---|---|
+| `True` | `None` (default), blank, or not a valid address | Nothing is sent, but `send_email` still returns `True`, so the caller treats the message as delivered. |
+| `True` | a valid address | Every message goes to that address, whoever the caller named. |
+| `False` | ignored | Each message goes to the address the caller gave. `send_email` returns `False` when there is none. |
+
+In test mode, whichever way it goes, `send_email` logs both the `recipient_address` the caller named and the `_test_recipient_address` that replaced it. This is the one place BOA logs an email address, which `boac/CLAUDE.md` otherwise forbids, so a test run can show who each message was meant for. With test mode off, no address is logged.
+
+The only sender is the user tag notification job, `run_user_tag_notifications()` in `boac/jobs/user_tag_notification.py`. The scheduler loop (`boac/lib/background.py`) runs it every `BACKGROUND_TASK_LOOP_INTERVAL` seconds, in every mode. In test mode without a test address it works through the whole job and marks each tag sent, though nothing is emailed, so the flow can be tested end to end. The job runs under `bg_execute`'s advisory lock and:
 
 - takes up to 500 `user_tags` rows that are active and have `email_notification_sent` false, oldest first;
-- skips a tag whose note or comment is gone, whose recipient is deleted or disabled, or whose recipient has no CalNet `email` or `campusEmail`, and leaves it unsent;
+- skips a tag whose note or comment is gone, whose recipient is deleted or disabled, or whose recipient has no CalNet `email` or `campusEmail` (unless test mode redirects the message anyway), and leaves it unsent;
 - builds the message from the tagged note or comment's `author_name`, `author_role` and `author_dept_codes` (names from `BERKELEY_DEPT_CODE_TO_NAME`) and the recipient's CalNet first name. The text never includes the note or comment body. HTML-escaping covers every name in the HTML part;
 - sets `email_notification_sent` after each successful send, so a crash never resends the whole batch. A failed send is logged with the tag id only and retried on the next run.
 
-**Tests.** `fake_aws`'s `mock_aws()` also fakes SES. A test verifies the sender with `verify_email_identity` and reads the messages from `ses_backends[...][region].sent_messages` (see `tests/test_merged/test_user_tag_notification.py`).
+**Tests.** `fake_aws`'s `mock_aws()` also fakes SES. A test verifies the sender with `verify_email_identity` and reads the messages from `ses_backends[...][region].sent_messages` (see `tests/test_jobs/test_user_tag_notification.py`).
 
 ## CAS and Google Analytics
 

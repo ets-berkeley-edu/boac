@@ -33,6 +33,8 @@ dist
 tmp/
 .DS_Store
 *.log
+# Rotated log files
+*.log.[0-9]*
 .cache
 .pytest_cache/
 vite.config.*.timestamp-*

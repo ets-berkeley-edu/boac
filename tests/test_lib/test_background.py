@@ -71,5 +71,5 @@ class TestScheduledExecution:
             thread.assert_not_called()
 
     def test_user_tag_notification_job_is_scheduled(self):
-        from boac.merged.user_tag_notification import run_user_tag_notifications
+        from boac.jobs.user_tag_notification import run_user_tag_notifications
         assert run_user_tag_notifications in background.scheduled_methods()

@@ -23,6 +23,7 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 ENHANCEMENTS, OR MODIFICATIONS.
 """
 
+import logging
 from unittest import mock
 
 import boto3
@@ -30,8 +31,8 @@ import pytest
 from botocore.exceptions import ClientError
 from moto.ses import ses_backends
 
-from boac.merged import user_tag_notification
-from boac.merged.user_tag_notification import compose_notification, run_user_tag_notifications, send_pending_user_tag_notifications
+from boac.jobs import user_tag_notification
+from boac.jobs.user_tag_notification import compose_notification, run_user_tag_notifications, send_pending_user_tag_notifications
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.comment import Comment
 from boac.models.comment_parent import CommentParent
@@ -47,11 +48,12 @@ recipient_feed = {'uid': recipient_uid, 'firstName': 'Ada', 'email': 'ada.recipi
 
 @pytest.fixture
 def ses_outbox(app):
-    """Verify the sender with moto's SES and hand back the list of messages it has accepted."""
+    """Verify the sender with moto's SES and hand back the list of messages it has accepted. Test mode is off, as in production."""
     boto3.client('ses', region_name=app.config['AWS_REGION']).verify_email_identity(EmailAddress=app.config['EMAIL_SENDER_ADDRESS'])
     sent_messages = ses_backends['123456789012'][app.config['AWS_REGION']].sent_messages
     sent_messages.clear()
-    yield sent_messages
+    with override_config(app, 'EMAIL_TEST_MODE', False):
+        yield sent_messages
     sent_messages.clear()
 
 
@@ -206,21 +208,96 @@ class TestSendPendingNotifications:
         assert failing.email_notification_sent is True
 
 
+class TestEmailConfigDefaults:
+    """Out of the box, BOA sends no email."""
+
+    def test_default_config_is_test_mode_without_a_test_address(self, app):
+        assert app.config['EMAIL_TEST_MODE'] is True
+        assert app.config['EMAIL_TEST_RECIPIENT_ADDRESS'] is None
+
+
+@pytest.mark.usefixtures('db_session', 'calnet_feed', 'ses_outbox')
+class TestEmailTestMode:
+    """Where the email goes, by EMAIL_TEST_MODE and EMAIL_TEST_RECIPIENT_ADDRESS."""
+
+    def test_test_mode_without_a_test_address_sends_nothing_but_marks_the_tag_sent(self, app, note, ses_outbox):
+        user_tag = _tag(recipient_uid, note)
+        with override_config(app, 'EMAIL_TEST_MODE', True):
+            assert send_pending_user_tag_notifications() == {'sent': 1, 'skipped': 0, 'failed': 0}
+        assert ses_outbox == []
+        assert user_tag.email_notification_sent is True
+
+    def test_test_mode_logs_the_recipient_and_the_test_address(self, app, note, ses_outbox, caplog):
+        _tag(recipient_uid, note)
+        with (
+            override_config(app, 'EMAIL_TEST_MODE', True),
+            override_config(app, 'EMAIL_TEST_RECIPIENT_ADDRESS', 'tester@example.edu'),
+            caplog.at_level(logging.INFO),
+        ):
+            send_pending_user_tag_notifications()
+        assert 'recipient_address=ada.recipient@example.edu, _test_recipient_address=tester@example.edu' in caplog.text
+        assert len(ses_outbox) == 1
+
+    def test_test_mode_without_a_test_address_still_logs_the_recipient(self, app, note, ses_outbox, caplog):
+        _tag(recipient_uid, note)
+        with override_config(app, 'EMAIL_TEST_MODE', True), caplog.at_level(logging.INFO):
+            send_pending_user_tag_notifications()
+        assert 'recipient_address=ada.recipient@example.edu, _test_recipient_address=None. Not sending.' in caplog.text
+        assert ses_outbox == []
+
+    def test_test_mode_with_a_test_address_redirects_every_email(self, app, note, ses_outbox):
+        tags = [_tag(recipient_uid, note), _tag(other_recipient_uid, note)]
+        with override_config(app, 'EMAIL_TEST_MODE', True), override_config(app, 'EMAIL_TEST_RECIPIENT_ADDRESS', 'tester@example.edu'):
+            assert send_pending_user_tag_notifications() == {'sent': 2, 'skipped': 0, 'failed': 0}
+        assert [m.destinations['ToAddresses'] for m in ses_outbox] == [['tester@example.edu'], ['tester@example.edu']]
+        assert all(t.email_notification_sent for t in tags)
+
+    def test_test_mode_redirects_even_when_the_recipient_has_no_address(self, app, note, ses_outbox):
+        _tag(recipient_uid, note)
+        feed = {'uid': recipient_uid, 'firstName': 'Ada', 'email': None, 'campusEmail': None}
+        with (
+            mock.patch.object(user_tag_notification, 'get_calnet_user_for_uid', return_value=feed),
+            override_config(app, 'EMAIL_TEST_MODE', True),
+            override_config(app, 'EMAIL_TEST_RECIPIENT_ADDRESS', 'tester@example.edu'),
+        ):
+            assert send_pending_user_tag_notifications()['sent'] == 1
+        assert ses_outbox[0].destinations['ToAddresses'] == ['tester@example.edu']
+
+    @pytest.mark.parametrize('bad_address', ['', '   ', 'not an address', 'two@example.edu, three@example.edu', 'a@b'])
+    def test_test_mode_with_an_invalid_test_address_sends_nothing(self, app, note, ses_outbox, bad_address):
+        user_tag = _tag(recipient_uid, note)
+        with override_config(app, 'EMAIL_TEST_MODE', True), override_config(app, 'EMAIL_TEST_RECIPIENT_ADDRESS', bad_address):
+            assert send_pending_user_tag_notifications() == {'sent': 1, 'skipped': 0, 'failed': 0}
+        assert ses_outbox == []
+        assert user_tag.email_notification_sent is True
+
+    def test_without_test_mode_the_real_recipient_gets_the_email(self, app, note, ses_outbox, caplog):
+        _tag(recipient_uid, note)
+        # A test address is ignored once test mode is off, and no address is logged.
+        with (
+            override_config(app, 'EMAIL_TEST_MODE', False),
+            override_config(app, 'EMAIL_TEST_RECIPIENT_ADDRESS', 'tester@example.edu'),
+            caplog.at_level(logging.INFO),
+        ):
+            send_pending_user_tag_notifications()
+        assert ses_outbox[0].destinations['ToAddresses'] == ['ada.recipient@example.edu']
+        assert 'ada.recipient@example.edu' not in caplog.text
+
+
 @pytest.mark.usefixtures('db_session', 'calnet_feed', 'ses_outbox')
 class TestRunUserTagNotifications:
     """The scheduled entry point."""
 
-    def test_does_nothing_when_notifications_are_off(self, app, note, ses_outbox):
+    def test_runs_the_job_in_test_mode_without_a_test_address(self, app, note, ses_outbox):
         user_tag = _tag(recipient_uid, note)
-        assert app.config['USER_TAG_NOTIFICATIONS_ENABLED'] is False
-        run_user_tag_notifications()
-        assert ses_outbox == []
-        assert user_tag.email_notification_sent is False
-
-    def test_sends_when_notifications_are_on(self, app, note, ses_outbox):
-        user_tag = _tag(recipient_uid, note)
-        with override_config(app, 'USER_TAG_NOTIFICATIONS_ENABLED', True):
+        with override_config(app, 'EMAIL_TEST_MODE', True):
             run_user_tag_notifications()
+        assert ses_outbox == []
+        assert user_tag.email_notification_sent is True
+
+    def test_sends_when_test_mode_is_off(self, note, ses_outbox):
+        user_tag = _tag(recipient_uid, note)
+        run_user_tag_notifications()
         assert len(ses_outbox) == 1
         assert user_tag.email_notification_sent is True
 
