@@ -61,21 +61,26 @@
               :key="notification.id"
               class="border-b-sm list-no-bullets"
               :class="{
-                'bg-light-grey': notification.readByUser && get(selectedNotification, 'id') !== notification.id,
-                'bg-pale-blue': get(selectedNotification, 'id') === notification.id
+                'bg-pale-blue': isSelected(notification)
               }"
             >
               <div class="d-flex align-start justify-space-between py-2">
                 <button
                   :id="`${notification.objectType}-${notification.id}-select-btn`"
-                  :aria-current="get(selectedNotification, 'id') === notification ? 'true' : undefined"
+                  :aria-current="isSelected(notification) ? 'true' : undefined"
                   class="d-block message-select-btn px-1 px-lg-2"
-                  :class="{'text-medium-emphasis': notification.readByUser}"
+                  :class="{
+                    'opacity-40': notification.readByUser,
+                    'opacity-70': notification.readByUser && isSelected(notification)
+                  }"
                   type="button"
                   @click="() => showDetail(notification)"
                 >
-                  <div class="d-flex align-baseline justify-space-between">
-                    <div :id="`${notification.objectType}-${notification.id}-tag-created-by`" class="font-weight-bold mr-1 text-truncate">
+                  <div class="d-flex align-baseline justify-space-between" :class="{'font-weight-bold': !notification.readByUser}">
+                    <div
+                      :id="`${notification.objectType}-${notification.id}-tag-created-by`"
+                      class="mr-1 text-truncate"
+                    >
                       {{ authorName(notification) }}
                     </div>
                     <div :id="`${notification.objectType}-${notification.id}-tag-created-at`">{{ dateOrTime(notification.createdAt) }}</div>
@@ -118,6 +123,7 @@
                       />
                     </template>
                     <v-list
+                      :key="`${notification.id}-${notification.readByUser}`"
                       color="primary"
                       density="compact"
                       item-props
@@ -361,6 +367,8 @@ const getAllowedActions = notification => {
 }
 
 const isNewer = (a, b) => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id)
+
+const isSelected = notification => get(selectedNotification.value, 'id') === notification.id
 
 const matchesFilters = message => {
   if (includes(filtersApplied.value, 'all')) {
