@@ -32,7 +32,7 @@ from dataclasses import dataclass
 
 from flask import current_app as app
 
-from boac.api.errors import UserTagValidationError
+from boac.api.errors import BadRequestError, UserTagValidationError
 from boac.lib.util import find_user_tag_uids, replace_user_tags
 from boac.merged.calnet import get_calnet_users_for_uids
 from boac.models.authorized_user import AuthorizedUser
@@ -124,6 +124,16 @@ def get_tagged_uids(body: str | None) -> list[str]:
     existing = AuthorizedUser.get_existing_uids(uids)
     # Digits after an @ with no matching user are ordinary text, not a tag.
     return [uid for uid in uids if uid in existing]
+
+
+def validate_no_user_tags_in_template(body: str | None) -> None:
+    """Raise BadRequestError if a note template's body tags a BOA user.
+
+    A template's body is copied as-is into every note made from it, so a tag saved in a template would tag that person
+    again and again. Every template create and update endpoint calls this; the editors also block saving such a body.
+    """
+    if get_tagged_uids(body):
+        raise BadRequestError('Templates can\'t include user tags')
 
 
 def find_invalid_tags(uids: Iterable[str], context: TagContext, new_uids: Iterable[str] | None = None) -> list[dict]:
