@@ -111,7 +111,7 @@
             variant="text"
           />
         </v-list-item>
-        <v-list-item v-if="!currentUser.isAdmin" class="pa-0" density="compact">
+        <v-list-item v-if="!currentUser.isAdmin" class="pa-0">
           <v-btn
             id="header-menu-profile"
             :aria-current="route.path === (isPeerAdvisor(currentUser) ? '/peer_advisor/profile' : '/profile') ? 'page' : false"
@@ -128,7 +128,7 @@
         <v-list-item class="pa-0" density="compact">
           <v-btn
             id="header-menu-messages"
-            :aria-current="route.path === '/messages' ? 'page' : false"
+            :aria-current="route.path === (isPeerAdvisor(currentUser) ? '/peer_advisor/messages' : '/messages') ? 'page' : false"
             block
             class="header-menu-item"
             color="primary"

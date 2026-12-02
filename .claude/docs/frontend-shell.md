@@ -54,7 +54,7 @@ Shared pieces (`src/layouts/shared/`, `src/components/`):
 - History mode (`createWebHistory`). Views are lazy imports, except `PeerAdvisorHome`.
 - Routes are grouped under several `path: '/'` parents, each with one `beforeEnter` guard: advisor (`isAdvisor || isDirector || isAdmin`), peer-advisor manager (`/peer/management/:id`), peer advisor (`/peer_advisor/*`), admin, director (`/analytics/:deptCode`), CE3 (`/admit/*`), and degree progress (`$_requiresDegreeProgress`). See `.claude/docs/permissions.md` for each rule.
 - Every guard sends an anonymous user to `/` with `?redirect=<fullPath>` (`$_goToLogin`) and an unauthorized user to `/404`. The login route forwards a signed-in user to `query.redirect` or `/home`.
-- The last group (`/home`, `/profile`, `/error`, `/404`, and the `/:pathMatch(.*)*` catch-all, which redirects to `/404`) sends peer advisors to `/peer_advisor${to.fullPath}`.
+- The last group (`/home`, `/profile`, `/error`, `/404`, and the `/:pathMatch(.*)*` catch-all, which redirects to `/404`) sends peer advisors to `/peer_advisor${to.fullPath}`. So does the `NotificationDashboard` group (`/messages`), whose guard otherwise admits only advisors, directors, and admins.
 - `beforeEach` calls `useSearchStore().resetAdvancedSearch()` on every route except `/search`.
 - `afterEach` (unless it's a hash change on the same named route) calls `resetApplicationState()` and sets `document.title` to `<route name> | BOA`, or `Welcome | BOA` when unnamed. **Route names are the default page titles.** Views overwrite them with `setPageTitle()`.
 - `meta.groupsType` (read by `BrowseAllGroups.vue`) is the only route meta any view reads.
