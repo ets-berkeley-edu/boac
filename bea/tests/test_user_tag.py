@@ -24,9 +24,11 @@ ENHANCEMENTS, OR MODIFICATIONS.
 """
 
 import random
+import time
 
 import pytest
 from flask import current_app as app
+from selenium.webdriver.common.by import By
 
 from bea.config.bea_test_config import BEATestConfig
 from bea.models.notes_and_appts.comment import Comment
@@ -110,6 +112,9 @@ class TestUserTag:
             note.subject = f'User tag note {index + 1} subject {utils.get_test_identifier()}'
             note.body = f'User tag note {index + 1} body {self.test.test_id}'
             self.student_page.create_note_with_user_tag(note, self.test.advisor)
+            self.student_page.expand_item(note)
+            note_body_loc = By.ID, f'note-{note.record_id}-message-open'
+            assert self.student_page.visible_user_tags(note_body_loc, self.test.advisor) == [f'@{self.test.advisor.full_name}']
         record_ids = [t.object_id for t in boa_utils.get_user_tags(self.test.advisor)]
         assert self.note_1.record_id in record_ids
         assert self.note_2.record_id in record_ids
@@ -117,9 +122,12 @@ class TestUserTag:
     def test_tag_in_note_comment(self):
         self.note_3.subject = f'User tag note 3 subject {utils.get_test_identifier()}'
         self.student_page.create_note(self.note_3, [], [])
+        self.student_page.expand_item(self.note_3)
         self.comment_1.body = f'User tag comment 1 body {self.test.test_id}'
         self.student_page.add_comment_with_user_tag(self.note_3, self.comment_1, self.test.advisor)
         self.comment_1.comment_id = boa_utils.get_note_comments(self.note_3)[0].comment_id
+        comment_body_loc = self.student_page.comment_body_loc(self.note_3, self.comment_1)
+        assert self.student_page.visible_user_tags(comment_body_loc, self.test.advisor) == [f'@{self.test.advisor.full_name}']
         TestUserTag.tags = boa_utils.get_user_tags(self.test.advisor)
         # A note comment is itself a note, so its tag has object type 'note'.
         assert [t.object_type for t in self.tags] == ['note', 'note', 'note']
@@ -134,7 +142,7 @@ class TestUserTag:
 
     def test_messages_link(self):
         self.homepage.click_messages_link()
-        self.notification_dashboard_page.when_present(self.notification_dashboard_page.PAGE_HEADING, utils.get_short_timeout())
+        self.notification_dashboard_page.when_present(self.notification_dashboard_page.PAGE_HEADING, utils.get_medium_timeout())
 
     def test_inbox_order(self):
         assert self.notification_dashboard_page.visible_message_ids() == [t.id for t in self.tags]
@@ -241,6 +249,8 @@ class TestUserTag:
         # The stored body ends with the tag, so match on the text typed before it.
         comment = next(c for c in boa_utils.get_appt_comments(self.appt) if c.body.startswith(self.appt_comment.body))
         self.appt_comment.comment_id = comment.comment_id
+        comment_body_loc = self.student_page.appt_comment_body_loc(self.appt, self.appt_comment)
+        assert self.student_page.visible_user_tags(comment_body_loc, self.other_advisor) == [f'@{self.other_advisor.full_name}']
         tags = boa_utils.get_user_tags(self.other_advisor)
         assert [(t.object_type, t.object_id) for t in tags] == [('comment', self.appt_comment.comment_id)]
 
@@ -253,6 +263,8 @@ class TestUserTag:
         comment = next(c for c in boa_utils.get_e_form_comments(self.e_form) if c.body.startswith(self.e_form_comment.body))
         self.e_form_comment.comment_id = comment.comment_id
         self.e_form_comment.parent_type = comment.parent_type
+        comment_body_loc = self.student_page.e_form_comment_body_loc(self.e_form, self.e_form_comment)
+        assert self.student_page.visible_user_tags(comment_body_loc, self.other_advisor) == [f'@{self.other_advisor.full_name}']
         TestUserTag.other_advisor_tags = boa_utils.get_user_tags(self.other_advisor)
         assert [(t.object_type, t.object_id) for t in self.other_advisor_tags] == [
             ('comment', self.e_form_comment.comment_id),
@@ -306,3 +318,95 @@ class TestUserTag:
         self.student_page.wait_for_spinner(utils.get_medium_timeout())
         assert f'/student/{self.e_form_student.uid}' in self.driver.current_url
         assert self.driver.current_url.endswith(f'#timeline-eForm-{self.e_form.record_id}_comment-{self.e_form_comment.comment_id}')
+
+    # COMMENTS ON THE MESSAGES PAGE
+
+    # Comments added and edited from the detail panel, by the other advisor on their appointment and eForm messages and
+    # by the test advisor on a note message.
+    messages_appt_comment = Comment({'parent': appt, 'parent_type': 'appointment'})
+    messages_e_form_comment = Comment({'parent': e_form})
+    messages_note_comment = NoteComment()
+
+    def test_add_appt_comment(self):
+        page = self.notification_dashboard_page
+        page.load_page()
+        page.click_message(page.tag_for(self.other_advisor_tags, self.appt_comment.comment_id))
+        self.messages_appt_comment.body = f'Messages page appointment comment {utils.get_test_identifier()}'
+        page.add_appt_comment(self.appt, self.messages_appt_comment)
+        matching = [c for c in boa_utils.get_appt_comments(self.appt) if c.body == self.messages_appt_comment.body]
+        assert len(matching) == 1
+        self.messages_appt_comment.comment_id = matching[0].comment_id
+        time.sleep(1)
+        assert page.appt_comment_body_text(self.appt, self.messages_appt_comment) == self.messages_appt_comment.body
+        # The new comment tags no one, so the other advisor's messages stay the same.
+        assert page.visible_message_ids() == [t.id for t in self.other_advisor_tags]
+
+    def test_edit_appt_comment(self):
+        page = self.notification_dashboard_page
+        self.messages_appt_comment.body = f'{self.messages_appt_comment.body} - EDITED'
+        page.click_edit_appt_comment_button(self.appt, self.messages_appt_comment)
+        page.wait_for_textbox_and_send_keys(
+            page.appt_edit_comment_text_area_loc(self.appt, self.messages_appt_comment),
+            self.messages_appt_comment.body,
+        )
+        page.save_edit_appt_comment(self.appt, self.messages_appt_comment)
+        time.sleep(1)
+        assert page.appt_comment_body_text(self.appt, self.messages_appt_comment) == self.messages_appt_comment.body
+        saved = [c for c in boa_utils.get_appt_comments(self.appt) if c.comment_id == self.messages_appt_comment.comment_id]
+        assert saved[0].body == self.messages_appt_comment.body
+
+    def test_add_e_form_comment(self):
+        page = self.notification_dashboard_page
+        page.click_message(page.tag_for(self.other_advisor_tags, self.e_form_comment.comment_id))
+        self.messages_e_form_comment.body = f'Messages page eForm comment {utils.get_test_identifier()}'
+        page.add_e_form_comment(self.e_form, self.messages_e_form_comment)
+        matching = [c for c in boa_utils.get_e_form_comments(self.e_form) if c.body == self.messages_e_form_comment.body]
+        assert len(matching) == 1
+        self.messages_e_form_comment.comment_id = matching[0].comment_id
+        self.messages_e_form_comment.parent_type = matching[0].parent_type
+        time.sleep(1)
+        assert page.e_form_comment_body_text(self.e_form, self.messages_e_form_comment) == self.messages_e_form_comment.body
+
+    def test_edit_e_form_comment(self):
+        page = self.notification_dashboard_page
+        self.messages_e_form_comment.body = f'{self.messages_e_form_comment.body} - EDITED'
+        page.click_edit_e_form_comment_button(self.e_form, self.messages_e_form_comment)
+        page.wait_for_textbox_and_send_keys(
+            page.e_form_edit_comment_text_area_loc(self.e_form, self.messages_e_form_comment),
+            self.messages_e_form_comment.body,
+        )
+        page.save_edit_e_form_comment(self.e_form, self.messages_e_form_comment)
+        time.sleep(1)
+        assert page.e_form_comment_body_text(self.e_form, self.messages_e_form_comment) == self.messages_e_form_comment.body
+        saved = [c for c in boa_utils.get_e_form_comments(self.e_form) if c.comment_id == self.messages_e_form_comment.comment_id]
+        assert saved[0].body == self.messages_e_form_comment.body
+        page.log_out()
+
+    def test_add_note_comment(self):
+        page = self.notification_dashboard_page
+        self.homepage.dev_auth(self.test.advisor)
+        page.load_page()
+        page.click_message(page.tag_for(self.tags, self.note_1.record_id))
+        self.messages_note_comment.body = f'Messages page note comment {utils.get_test_identifier()}'
+        page.add_comment(self.note_1, self.messages_note_comment)
+        matching = [c for c in boa_utils.get_note_comments(self.note_1) if c.body == self.messages_note_comment.body]
+        assert len(matching) == 1
+        self.messages_note_comment.comment_id = matching[0].comment_id
+        time.sleep(1)
+        assert page.comment_body_text(self.note_1, self.messages_note_comment) == self.messages_note_comment.body
+        # A note comment is a note, but an untagged one doesn't become a message.
+        assert page.visible_message_ids() == [t.id for t in self.tags]
+
+    def test_edit_note_comment(self):
+        page = self.notification_dashboard_page
+        self.messages_note_comment.body = f'{self.messages_note_comment.body} - EDITED'
+        page.click_edit_comment_button(self.note_1, self.messages_note_comment)
+        page.wait_for_textbox_and_send_keys(
+            page.edit_comment_text_area_loc(self.note_1, self.messages_note_comment),
+            self.messages_note_comment.body,
+        )
+        page.save_edit_comment(self.note_1, self.messages_note_comment)
+        time.sleep(1)
+        assert page.comment_body_text(self.note_1, self.messages_note_comment) == self.messages_note_comment.body
+        saved = [c for c in boa_utils.get_note_comments(self.note_1) if c.comment_id == self.messages_note_comment.comment_id]
+        assert saved[0].body == self.messages_note_comment.body

@@ -20,6 +20,13 @@ export function nextUserTagListboxId(): string {
   return `user-tag-listbox-${listboxCount}`
 }
 
+// Unique ID.
+let renderedUserTagCount = 0
+function nextRenderedUserTagId(uid: string): string {
+  renderedUserTagCount++
+  return `user-tag-${uid}-${renderedUserTagCount}`
+}
+
 // What a tag looks like in a stored body: `@` plus digits, not glued to a word, another `@` or a `/` (so emails and URL
 // paths don't match). It's the one definition of the rule, and it is meant to be run against a single text node's text,
 // never against raw HTML. That means the lookbehind can't see across an element boundary, so `a<b>@1</b>` still matches.
@@ -83,7 +90,8 @@ export function toEditorHtml(body: string, nameFor: (uid: string) => string | nu
   return replaceUserTags(body, nameFor, (doc, uid, name) => buildMentionSpan(doc, uid, name))
 }
 
-// Converts a stored body to the HTML a read-only view shows: each tag becomes <span class="user-tag">@Name</span>. Only
+// Converts a stored body to the HTML a read-only view shows: each tag becomes
+// <span class="user-tag" id="user-tag-<UID>-<n>">@Name</span>. Only
 // UIDs in taggedUsers are tags; any other "@<digits>" text is left as typed. The name is set as text through the DOM, so
 // a name like "<b>" shows literally instead of becoming markup.
 export function renderUserTags(body: string, taggedUsers?: TaggedUsers | null): string
@@ -95,6 +103,7 @@ export function renderUserTags(body: string | null | undefined, taggedUsers?: Ta
   return replaceUserTags(body, uid => taggedUserName(taggedUsers, uid), (doc, uid, name) => {
     const span = doc.createElement('span')
     span.setAttribute('class', 'user-tag')
+    span.setAttribute('id', nextRenderedUserTagId(uid))
     span.textContent = `@${name}`
     return span
   })

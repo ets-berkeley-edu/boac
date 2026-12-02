@@ -27,6 +27,7 @@ import time
 from datetime import datetime
 
 from flask import current_app as app
+from selenium.common.exceptions import TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.select import Select
 
@@ -105,9 +106,23 @@ class CreateNoteModal(Page):
     def enter_user_tag(self, textbox_loc, user):
         # Tags the user at the end of the editor's text. The editor stores a tag only when it is picked from the dropdown,
         # so typing "@<UID>" would not tag anyone; type "@" and the user's name, then click the matching option.
-        app.logger.info(f'Tagging UID {user.uid} as {user.full_name}')
+        app.logger.info(f'Tagging {user.full_name} (UID {user.uid})')
         self.type_chars(textbox_loc, f' @{user.full_name}')
         self.wait_for_element_and_click(self.user_tag_option_loc(user))
+
+    @staticmethod
+    def rendered_user_tag_loc(container_loc, user):
+        # The user's tags in a saved note or comment body.
+        return (By.XPATH,
+                f'//*[@id="{container_loc[1]}"]//span[@class="user-tag"][starts-with(@id, "user-tag-{user.uid}-")]')
+
+    def visible_user_tags(self, container_loc, user):
+        loc = self.rendered_user_tag_loc(container_loc, user)
+        try:
+            self.when_present(loc, utils.get_short_timeout())
+        except TimeoutException:
+            return []
+        return [el.text.strip() for el in self.elements(loc)]
 
     def enter_note_body(self, note):
         app.logger.info(f'Entering note body {note.body}')
