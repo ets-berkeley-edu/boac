@@ -71,7 +71,7 @@ Raise the classes in `boac/api/errors.py`. The handlers in `boac/api/error_handl
 
 ## Background tasks
 
-- `boac/lib/background.py` runs a scheduler loop in a daemon thread. `create_app()` starts it, once per process, through `initialize_scheduler_loop`. To add a recurring task, add a no-argument callable to `scheduled_methods()`. The loop runs each one every `BACKGROUND_TASK_LOOP_INTERVAL` seconds (`config/default.py`) and logs an exception rather than stopping.
+- `boac/lib/background.py` runs a scheduler loop in a daemon thread. `create_app()` starts it, once per process, through `initialize_scheduler_loop`. To add a recurring task, add a no-argument callable to `scheduled_methods()`. The loop runs each one every `BACKGROUND_TASK_LOOP_INTERVAL` seconds (`config/default.py`, 300 by default) and logs an exception rather than stopping. Its one task today is `run_user_tag_notifications` (see the SES section of `.claude/docs/external-services.md`).
 - Every app process runs its own loop. A task that must not run twice at once should hand its work to `bg_execute(method)`, which takes a Postgres advisory lock and passes the method a separate `db_session`.
 - `BACKGROUND_TASKS` turns all of this off. `config/test.py` sets it to `False`, so tests never start the loop, and `bg_execute` then runs the method in the foreground.
 
