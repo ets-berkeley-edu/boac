@@ -106,6 +106,19 @@ class TestCreatePeerAdvisingNoteTemplate:
         # Ensure the peer advising department ID matches the one provided.
         assert note_template.id == note_template_id
 
+    def test_cannot_create_template_with_user_tag(self, client, fake_auth, mock_peer_advising_note_template):
+        """A template body that tags a BOA user is rejected, since every note made from it would carry the tag."""
+        fake_auth.login(peer_advisor_manager_uid)
+        template_count = len(NoteTemplate.get_templates_created_by_peer_advising_department(self.ce3_navcal_peer_advising_department_id))
+        data = {
+            'peerAdvisingDepartmentId': self.ce3_navcal_peer_advising_department_id,
+            'body': f'<p>Ask @{peer_advisor_uid} about this.</p>',
+            'title': 'Tagged',
+            'topics': [t.topic for t in mock_peer_advising_note_template.topics],
+        }
+        self._api_create_peer_advising_note_template(client, data, expected_status_code=400)
+        assert len(NoteTemplate.get_templates_created_by_peer_advising_department(self.ce3_navcal_peer_advising_department_id)) == template_count
+
 
 class TestGetPeerAdvisingNoteTemplate:
 
@@ -251,6 +264,19 @@ class TestUpdatePeerAdvisingNoteTemplate:
         api_json = self._api_update_peer_advising_note_template(client, data)
         assert api_json.get('title') == mock_peer_advising_note_template.title
         assert api_json.get('body') == mock_peer_advising_note_template.body
+
+    def test_cannot_update_template_with_user_tag(self, client, fake_auth, mock_peer_advising_note_template):
+        """A template can't take on a body that tags a BOA user, and the stored template is left unchanged."""
+        fake_auth.login(peer_advisor_manager_uid)
+        original_body = mock_peer_advising_note_template.body
+        data = {
+            'id': mock_peer_advising_note_template.id,
+            'body': f'<p>Ask @{peer_advisor_uid} about this.</p>',
+            'title': mock_peer_advising_note_template.title,
+            'topics': ['new'],
+        }
+        self._api_update_peer_advising_note_template(client, data, expected_status_code=400)
+        assert NoteTemplate.find_by_id(mock_peer_advising_note_template.id).body == original_body
 
 
 class TestDeletePeerAdvisingNoteTemplate:

@@ -82,6 +82,7 @@ There is **no API or admin UI** for creating a peer advising department.
 | `GET /api/peer_advising/note_templates/peer_advising_department_id/<id>` | `peer_advisor_or_peer_advisor_manager_in_department` |
 | `POST /api/peer_advising/note_template/update`, `DELETE .../note_template/delete/<id>` | PAM, and a member (any role) of the template's dept |
 
+- Create and update return 400 if the body tags a BOA user (`validate_no_user_tags_in_template()`), as advisor templates do. `PeerAdvisingNoteTemplateModal` disables its save button while the body has `@<digits>` text and says why.
 - Peer templates are shared per department, not per creator. `NoteTemplate.get_templates_created_by()` excludes them, so they never show up in a manager's personal template list.
 - Frontend: `PeerAdvisingNoteTemplates.vue` and `PeerAdvisingNoteTemplateModal.vue` (manager tab), `SelectPeerAdvisingNoteTemplateForNote.vue` (note modal), and `getNoteTemplatesForPeerAdvising` in `src/api/note-templates.ts`.
 - `boac/api/topic_controller.py` manages only the regular `topics` table. Peer topics have no create or delete API; the only route is the read in `get_peer_advising_topics`. UI: `PeerAdvisingNoteTopics.vue`.

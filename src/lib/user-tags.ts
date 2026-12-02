@@ -37,6 +37,10 @@ export const USER_TAG_PATTERN = /(?<![\w@/])@(\d+)\b/g
 // Label for a tag whose person the backend couldn't find, or whose name is empty. The tag still saves as @<UID>.
 export const UNKNOWN_USER_NAME = 'Unknown user'
 
+// Why a template editor's save button is disabled. Templates can't hold tags (the backend rejects them) and their editors
+// have no tag picker, so a tag there is raw "@<digits>" text. Shown by CreateNoteFooter and PeerAdvisingNoteTemplateModal.
+export const TEMPLATE_USER_TAG_HINT = 'Templates can\'t include user tags. Remove any "@" followed by a number to save this template.'
+
 // Why a tag isn't allowed, as the warning under the editor words it after the person's name. The keys are the backend's
 // reason codes (boac/merged/user_tag.py); keep the two lists in step.
 const INVALID_USER_TAG_REASONS: {[reason: string]: string} = {

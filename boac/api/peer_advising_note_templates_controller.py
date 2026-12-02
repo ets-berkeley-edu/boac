@@ -35,6 +35,7 @@ from boac.api.errors import BadRequestError, ForbiddenRequestError, ResourceNotF
 from boac.lib.berkeley import dept_codes_where_advising
 from boac.lib.http import tolerant_jsonify
 from boac.lib.util import process_input_from_rich_text_editor
+from boac.merged.user_tag import validate_no_user_tags_in_template
 from boac.models.note_template import NoteTemplate
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
 
@@ -52,6 +53,7 @@ def create_peer_advising_note_template():
     user_dept_codes = dept_codes_where_advising(current_user.departments)
     if current_user.is_admin or not len(user_dept_codes):
         raise ForbiddenRequestError('Sorry, only advisors can create advising note templates')
+    validate_no_user_tags_in_template(note_body)
 
     note_template = NoteTemplate.create(
         body=note_body,
@@ -99,8 +101,10 @@ def update_peer_advising_note_template():
             user_id=current_user.get_id(),
             peer_advising_department_id=note_template.peer_advising_department_id):
         raise ForbiddenRequestError('Template not available')
+    body = process_input_from_rich_text_editor(body)
+    validate_no_user_tags_in_template(body)
     note_template = NoteTemplate.update(
-        body=process_input_from_rich_text_editor(body),
+        body=body,
         note_template_id=note_template_id,
         topics=topics,
         title=title,

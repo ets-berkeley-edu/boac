@@ -34,6 +34,7 @@ from boac.lib.berkeley import dept_codes_where_advising
 from boac.lib.http import tolerant_jsonify
 from boac.lib.util import process_input_from_rich_text_editor, to_bool_or_none
 from boac.merged.advising_note import get_author_uid
+from boac.merged.user_tag import validate_no_user_tags_in_template
 from boac.models.note import Note
 from boac.models.note_template import NoteTemplate
 
@@ -55,6 +56,7 @@ def create_note_template():
     # note IDs can't be probed. Private and draft notes by other users are covered by the same check.
     if not note or get_author_uid(note) != current_user.uid:
         raise ResourceNotFoundError('Note not found')
+    validate_no_user_tags_in_template(note.body)
     note_template = NoteTemplate.create(
         attachments=note.attachments,
         body=note.body,
@@ -121,9 +123,11 @@ def update_note_template():
         raise ResourceNotFoundError('Template not found')
     if note_template.creator_id != current_user.get_id():
         raise ForbiddenRequestError('Template not available')
+    body = process_input_from_rich_text_editor(body)
+    validate_no_user_tags_in_template(body)
     note_template = NoteTemplate.update(
         attachments=get_note_attachments_from_http_post(tolerate_none=True),
-        body=process_input_from_rich_text_editor(body),
+        body=body,
         delete_attachment_ids=delete_attachment_ids,
         is_private=to_bool_or_none(params.get('isPrivate', False)),
         note_template_id=note_template_id,

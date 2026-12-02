@@ -207,6 +207,42 @@ class TestCreateNoteTemplate:
             title='No such note',
         )
 
+    def test_cannot_template_note_with_user_tag(self, client, fake_auth):
+        """A template copies the note body as-is, so a body that tags a BOA user is rejected and no template is saved."""
+        fake_auth.login(note_author_uid)
+        note = _create_draft_with_body(f'<p>Ask @{coe_advisor_uid} about this.</p>')
+        creator_id = AuthorizedUser.get_id_per_uid(note_author_uid)
+        template_count = len(NoteTemplate.get_templates_created_by(creator_id))
+        try:
+            _api_create_note_template(
+                client=client,
+                expected_status_code=400,
+                note_id=note.id,
+                title='Tagged',
+            )
+            assert len(NoteTemplate.get_templates_created_by(creator_id)) == template_count
+        finally:
+            Note.delete(note_id=note.id)
+            std_commit(allow_test_environment=True)
+
+    def test_can_template_note_with_digits_that_are_not_a_tag(self, client, fake_auth):
+        """Digits after an @ that match no BOA user are ordinary text, as on note save, so the template is created."""
+        fake_auth.login(note_author_uid)
+        note = _create_draft_with_body('<p>Room @9999999 at noon.</p>')
+        api_json = None
+        try:
+            api_json = _api_create_note_template(
+                client=client,
+                note_id=note.id,
+                title='Not a tag',
+            )
+            assert api_json['body'] == note.body
+        finally:
+            if api_json:
+                NoteTemplate.delete(note_template_id=api_json['id'])
+            Note.delete(note_id=note.id)
+            std_commit(allow_test_environment=True)
+
 
 class TestTemplateAttachmentsOnNotes:
     """The templateAttachmentIds sent when updating a note must belong to the user's own templates."""
@@ -332,6 +368,37 @@ class TestUpdateNoteTemplate:
             title='Hack the title!',
         )
         assert NoteTemplate.find_by_id(mock_note_template.id).subject == original_subject
+
+    def test_cannot_update_template_with_user_tag(self, app, client, fake_auth, mock_note_template):
+        """A template can't take on a body that tags a BOA user, and the stored template is left unchanged."""
+        user = AuthorizedUser.find_by_id(mock_note_template.creator_id)
+        fake_auth.login(user.uid)
+        original_body = mock_note_template.body
+        self._api_note_template_update(
+            app=app,
+            body=f'<p>Ask @{coe_advisor_uid} about this.</p>',
+            client=client,
+            expected_status_code=400,
+            note_template_id=mock_note_template.id,
+            subject=mock_note_template.subject,
+            title=mock_note_template.title,
+        )
+        assert NoteTemplate.find_by_id(mock_note_template.id).body == original_body
+
+    def test_can_update_template_with_digits_that_are_not_a_tag(self, app, client, fake_auth, mock_note_template):
+        """Digits after an @ that match no BOA user are ordinary text, so the update is saved."""
+        user = AuthorizedUser.find_by_id(mock_note_template.creator_id)
+        fake_auth.login(user.uid)
+        body = '<p>Room @9999999 at noon.</p>'
+        api_json = self._api_note_template_update(
+            app=app,
+            body=body,
+            client=client,
+            note_template_id=mock_note_template.id,
+            subject=mock_note_template.subject,
+            title=mock_note_template.title,
+        )
+        assert api_json['body'] == body
 
     def test_update_note_template_topics(self, app, client, fake_auth, mock_note_template):
         """Update note template topics."""
@@ -514,3 +581,19 @@ def _api_create_note_template(client, note_id, title, expected_status_code=200):
     )
     assert response.status_code == expected_status_code
     return response.json
+
+
+def _create_draft_with_body(body):
+    # A draft with no student, the state a note is in when its author clicks "Save as template".
+    note = Note.create(
+        author_dept_codes=['COENG'],
+        author_name='Synthetic Author',
+        author_role='Advisor',
+        author_uid=note_author_uid,
+        body=body,
+        is_draft=True,
+        sid=None,
+        subject='Template candidate',
+    )
+    std_commit(allow_test_environment=True)
+    return note

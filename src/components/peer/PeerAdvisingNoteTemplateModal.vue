@@ -79,7 +79,8 @@
               v-if="action !== 'view'"
               id="save-new-peer-advising-note-template"
               :action="saveNoteTemplate"
-              :disabled="isValidName !== true || isSaveDisabled"
+              :aria-describedby="hasUserTags ? 'peer-advising-note-template-user-tag-hint' : undefined"
+              :disabled="isValidName !== true || isSaveDisabled || hasUserTags"
               :in-progress="isSaving"
               :text="saveButtonText"
             />
@@ -91,6 +92,14 @@
               variant="text"
               @click="cancel"
             />
+            <!-- A disabled button can't be focused, so the reason it's disabled is visible text rather than a tooltip. -->
+            <div
+              v-if="hasUserTags"
+              id="peer-advising-note-template-user-tag-hint"
+              class="font-size-14 ml-3 text-medium-emphasis"
+            >
+              {{ TEMPLATE_USER_TAG_HINT }}
+            </div>
           </v-card-actions>
         </FocusLock>
       </v-card>
@@ -108,6 +117,7 @@ import PeerAdvisingNoteTopics from '@/components/peer/PeerAdvisingNoteTopics.vue
 import ProgressButton from '@/components/util/ProgressButton.vue'
 import RichTextEditor from '@/components/util/RichTextEditor.vue'
 import {alertScreenReader, putFocusNextTick, toInt, toggleModalBackgroundDisabled} from '@/lib/utils.js'
+import {TEMPLATE_USER_TAG_HINT, findUserTagUids} from '@/lib/user-tags'
 import {createPeerAdvisingNoteTemplate, updatePeerAdvisingNoteTemplate} from '@/api/peer-advising-notes.js'
 
 const emit = defineEmits(['note-template-updated'])
@@ -161,6 +171,9 @@ const title = computed(() => {
 const isSaveDisabled = computed(() => {
   return !((noteDetailsText.value.length > 0 || topicsSelected.value.length > 0) && templateName.value.length > 0) || props.action === 'view'
 })
+
+// Templates can't hold user tags; the backend rejects them. Copy mode hides the editor, so there's nothing to fix there.
+const hasUserTags = computed(() => ['create', 'edit'].includes(props.action) && findUserTagUids(noteDetailsText.value).length > 0)
 
 const saveButtonText = computed(() => {
   if (!props.selectedNoteTemplate) {

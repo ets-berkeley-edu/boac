@@ -25,11 +25,21 @@
           v-if="!['editTemplate', 'createPeerAdvisorNote', 'editPeerAdvisorNote'].includes(mode)"
           id="btn-save-as-template"
           :action="saveTemplate"
-          :disabled="isSaving || !trim(model.subject) || !!model.setDate || !!model.contactType"
+          :aria-describedby="userTagHint ? 'template-user-tag-hint' : undefined"
+          :disabled="isSaving || !trim(model.subject) || !!model.setDate || !!model.contactType || hasUserTags"
           :in-progress="isSavingTemplate"
           text="Save as template"
           variant="text"
         />
+        <!-- Says why "Save as template" or "Update Template" is disabled. A disabled button can't be focused, so the reason
+        is visible text rather than a tooltip. Template mode has no "Save as template" button, so this column is free. -->
+        <div
+          v-if="userTagHint"
+          id="template-user-tag-hint"
+          class="font-size-14 text-medium-emphasis"
+        >
+          {{ userTagHint }}
+        </div>
       </v-col>
       <v-col class="d-flex justify-end">
         <ProgressButton
@@ -46,7 +56,8 @@
           v-if="mode === 'editTemplate'"
           id="btn-update-template"
           :action="updateTemplate"
-          :disabled="isSaving || !model.subject"
+          :aria-describedby="userTagHint ? 'template-user-tag-hint' : undefined"
+          :disabled="isSaving || !model.subject || hasUserTags"
           :in-progress="isSaving"
           text="Update Template"
         />
@@ -81,7 +92,7 @@ import {storeToRefs} from 'pinia'
 import ProgressButton from '@/components/util/ProgressButton'
 import SessionExpired from '@/components/note/SessionExpired'
 import {alertScreenReader, invokeIfAuthenticated} from '@/lib/utils'
-import {getInvalidUserTagsFromError} from '@/lib/user-tags'
+import {TEMPLATE_USER_TAG_HINT, findUserTagUids, getInvalidUserTagsFromError} from '@/lib/user-tags'
 import {updateAdvisingNote} from '@/stores/note-edit-session/note-edit-session-utils'
 import {useNoteStore} from '@/stores/note-edit-session'
 
@@ -132,6 +143,20 @@ const isPublishing = ref(false)
 // A note with a tag the backend would reject can't be published; the warning under the editor says which tags to remove.
 const isPublishButtonDisabled = computed(() => isSaving.value || !isValidNote() || invalidUserTags.value.length > 0)
 const isSavingTemplate = ref(false)
+// Templates carry no user tags: a template copies the note body as-is, so a tag saved in it would come back in every note
+// made from that template. Uses the same "@<UID>" rule as the backend's save check.
+const hasUserTags = computed(() => findUserTagUids(model.value.body).length > 0)
+// The template editor has no tag picker, so there a tag is raw "@<digits>" text, typed or left in an older template.
+const userTagHint = computed(() => {
+  if (!hasUserTags.value) {
+    return null
+  }
+  if (mode.value === 'editTemplate') {
+    return TEMPLATE_USER_TAG_HINT
+  }
+  const canSaveAsTemplate = !['createPeerAdvisorNote', 'editPeerAdvisorNote'].includes(mode.value)
+  return canSaveAsTemplate ? 'Remove user tags from the note to save it as a template.' : null
+})
 const isUpdatingDraft = ref(false)
 
 const isValidNote = () => {
