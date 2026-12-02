@@ -1,8 +1,8 @@
 # External services
 
-BOA reads student data from the **data loch** (a read-only Postgres warehouse), looks people up in **CalNet** (LDAP), stores and serves files in **S3**, and announces note and comment changes on **SQS**. Logins go through **CAS**, and the frontend reports usage to **Google Analytics**. BOA has no Canvas, SIS API, or email client: Canvas and SIS data arrive through loch tables, and `boac/lib/http.py`'s `request()` wrapper has no callers.
+BOA reads student data from the **data loch** (a read-only Postgres warehouse), looks people up in **CalNet** (LDAP), stores and serves files in **S3**, announces note and comment changes on **SQS**, and emails people who are tagged in notes through **SES**. Logins go through **CAS**, and the frontend reports usage to **Google Analytics**. BOA has no Canvas or SIS API client: Canvas and SIS data arrive through loch tables, and `boac/lib/http.py`'s `request()` wrapper has no callers.
 
-Key files: `boac/externals/data_loch.py`, `boac/externals/calnet.py` and `boac/merged/calnet.py`, `boac/externals/aws.py`, `boac/externals/s3.py`, `boac/externals/sqs.py`, `boac/api/auth_controller.py` (CAS), `src/lib/ga.ts`, `boac/lib/mockingdata.py` and `boac/lib/mockingbird.py` (test fakes), `tests/conftest.py`, `tests/util.py`.
+Key files: `boac/externals/data_loch.py`, `boac/externals/calnet.py` and `boac/merged/calnet.py`, `boac/externals/aws.py`, `boac/externals/s3.py`, `boac/externals/sqs.py`, `boac/externals/ses.py`, `boac/api/auth_controller.py` (CAS), `src/lib/ga.ts`, `boac/lib/mockingdata.py` and `boac/lib/mockingbird.py` (test fakes), `tests/conftest.py`, `tests/util.py`.
 
 Related docs: SQL rules are in the Database access section of `boac/CLAUDE.md`. The search pipeline that consumes SQS is in `.claude/docs/notes-and-search.md`. `@stow` and the CalNet refresh are in `.claude/docs/data-refresh-and-terms.md`. Test setup is in `tests/CLAUDE.md`. Adding config settings is in `config/CLAUDE.md`.
 
@@ -10,9 +10,10 @@ Related docs: SQL rules are in the Database access section of `boac/CLAUDE.md`. 
 |---|---|---|---|---|
 | Data loch | `data_loch.py` (psycopg2 pool) | Student, enrollment, admit, legacy note and search data | `DATA_LOCH_RDS_URI`, `DATA_LOCH_MAX_CONNECTIONS`, `DATA_LOCH_*_SCHEMA`, `LEGACY_EARLIEST_TERM` | Local `boac_loch_test` DB loaded from `fixtures/loch/loch.sql`, plus `@fixture` CSVs |
 | CalNet LDAP | `externals/calnet.py` (ldap3), `merged/calnet.py` | Names, emails, CSIDs, titles, and departments for UIDs and CSIDs | `LDAP_HOST`, `LDAP_BIND`, `LDAP_PASSWORD` | `MockClient` on ldap3 `MOCK_SYNC` with `fixtures/calnet_*.json`, plus pre-seeded `json_cache` rows |
-| AWS STS | `externals/aws.py` | Assumed-role credentials for every S3 and SQS client | `AWS_APP_ROLE_ARN` | moto (`fake_aws`) |
+| AWS STS | `externals/aws.py` | Assumed-role credentials for every S3, SQS and SES client | `AWS_APP_ROLE_ARN` | moto (`fake_aws`) |
 | S3 | `externals/s3.py` (boto3, smart_open) | Note, comment, and template attachments; legacy SIS and EOP attachments; student photos | `AWS_REGION`, `DATA_LOCH_S3_*`, `PHOTO_SIGNED_URL_EXPIRES_IN_SECONDS` | moto buckets from `tests/util.py` |
 | SQS | `externals/sqs.py` (boto3) | Change messages for notes, note topics, and comments | `AWS_SQS_QUEUE_URL`, `AWS_REGION` | moto queue from `fake_aws` |
+| SES | `externals/ses.py` (boto3) | Email notifications to people tagged in a note or comment (`boac/merged/user_tag_notification.py`) | `EMAIL_SENDER_NAME`, `EMAIL_SENDER_ADDRESS`, `USER_TAG_NOTIFICATIONS_ENABLED`, `BOA_URL`, `AWS_REGION` | moto, through `fake_aws` |
 | CAS | `auth_controller.py` (python-cas `CASClientV3`) | SSO login and logout URLs, ticket validation | `CAS_SERVER` | `mock.patch.object(cas.CASClientV3, 'verify_ticket')` in `test_auth_controller.py` |
 | Google Analytics | `src/lib/ga.ts` (vue-gtag) | Frontend usage events | `GA_MEASUREMENT_ID` (sent as `gaMeasurementId` by `/api/config`) | None; off when the setting is empty |
 
@@ -71,6 +72,19 @@ In `test` and `demo` (`BOAC_ENV`), a loch function decorated with `@fixture('loc
 `send(table, operation, rows)` sends one message per row to `AWS_SQS_QUEUE_URL`. The body is JSON `{table, operation, row}`, where `row` is the model's `to_sqs_json()`. Each message gets a random `MessageDeduplicationId`. `MessageGroupId` is `row['note_id']` for `note_topics` and `row['id']` otherwise. If the queue URL is empty, `send()` returns without sending. A failed `send_message` is logged and skipped, but a failure building the client (STS) raises. `receive()` exists but has no callers. `sqs_status()` (for `/api/ping`) only builds a client and returns `False` on `ClientError`. Tables, operations, and callers are listed in `.claude/docs/notes-and-search.md`.
 
 **Tests.** `fake_aws` creates a moto queue and overrides `AWS_SQS_QUEUE_URL` with its URL. Nothing consumes it, so tests seed the loch search tables directly.
+
+## SES (`boac/externals/ses.py`)
+
+`send_email(recipient_address, subject, html_body, text_body)` sends one multipart message with SES `send_email`, from `EMAIL_SENDER_NAME <EMAIL_SENDER_ADDRESS>` (defaults `BOA` and `do.not.reply@boa.berkeley.edu`). The sender address must be a verified SES identity, and the assumed role (`AWS_APP_ROLE_ARN`) needs `ses:SendEmail`. A rejected message (throttling, an unverified sender) raises botocore's `ClientError` to the caller.
+
+The only sender is the user tag notification job, `run_user_tag_notifications()` in `boac/merged/user_tag_notification.py`. The scheduler loop (`boac/lib/background.py`) runs it every `BACKGROUND_TASK_LOOP_INTERVAL` seconds, but only when `USER_TAG_NOTIFICATIONS_ENABLED` is true (default false, so a development or QA copy of the database never mails real people). The job runs under `bg_execute`'s advisory lock and:
+
+- takes up to 500 `user_tags` rows that are active and have `email_notification_sent` false, oldest first;
+- skips a tag whose note or comment is gone, whose recipient is deleted or disabled, or whose recipient has no CalNet `email` or `campusEmail`, and leaves it unsent;
+- builds the message from the tagged note or comment's `author_name`, `author_role` and `author_dept_codes` (names from `BERKELEY_DEPT_CODE_TO_NAME`) and the recipient's CalNet first name. The text never includes the note or comment body. HTML-escaping covers every name in the HTML part;
+- sets `email_notification_sent` after each successful send, so a crash never resends the whole batch. A failed send is logged with the tag id only and retried on the next run.
+
+**Tests.** `fake_aws`'s `mock_aws()` also fakes SES. A test verifies the sender with `verify_email_identity` and reads the messages from `ses_backends[...][region].sent_messages` (see `tests/test_merged/test_user_tag_notification.py`).
 
 ## CAS and Google Analytics
 

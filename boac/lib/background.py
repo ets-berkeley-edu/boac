@@ -33,9 +33,12 @@ from sqlalchemy.sql import text
 
 
 def scheduled_methods():
+    # Imported here because the modules below import this one.
+    from boac.merged.user_tag_notification import run_user_tag_notifications
+
     # The methods run on every iteration of the scheduler loop, each taking no arguments. A method that must not
     # run in several app processes at once should hand its work to bg_execute, which takes an advisory lock.
-    return []
+    return [run_user_tag_notifications]
 
 
 def initialize_scheduler_loop(app):

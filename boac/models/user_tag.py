@@ -125,6 +125,17 @@ class UserTag(Base):
         ).first()
 
     @classmethod
+    def get_without_email_notification(cls, limit=500):
+        # Oldest first, so that a backlog goes out in the order people were tagged.
+        return cls.query.filter(
+            and_(cls.deleted_at == None, cls.email_notification_sent == False),  # noqa: E711, E712
+        ).order_by(cls.created_at.asc(), cls.id.asc()).limit(limit).all()
+
+    def mark_email_notification_sent(self):
+        self.email_notification_sent = True
+        std_commit()
+
+    @classmethod
     def find_by_id_for_user(cls, user_tag_id, user_id):
         return cls.query.filter(
             and_(

@@ -64,7 +64,12 @@ class TestScheduledExecution:
             with mock.patch.dict(app.config, {'BACKGROUND_TASKS': True}):
                 background.initialize_scheduler_loop(app)
                 thread.assert_called_once()
-        with mock.patch.object(background, 'Thread') as thread, mock.patch.dict(app.config, {'BACKGROUND_TASKS': True}):
-            # No tasks registered yet, so no idle thread.
-            background.initialize_scheduler_loop(app)
+        with mock.patch.object(background, 'Thread') as thread, mock.patch.object(background, 'scheduled_methods', return_value=[]):
+            # No tasks registered, so no idle thread.
+            with mock.patch.dict(app.config, {'BACKGROUND_TASKS': True}):
+                background.initialize_scheduler_loop(app)
             thread.assert_not_called()
+
+    def test_user_tag_notification_job_is_scheduled(self):
+        from boac.merged.user_tag_notification import run_user_tag_notifications
+        assert run_user_tag_notifications in background.scheduled_methods()
