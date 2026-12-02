@@ -136,19 +136,32 @@
               </div>
             </li>
           </ul>
-          <div v-if="!isLoading && totalCount > 0 && !hasMorePages" class="py-4 text-medium-emphasis">
-            Showing all {{ totalCount }} messages.
-          </div>
-          <div v-if="!isLoading && hasMorePages" class="py-2 text-center">
-            <v-btn
-              id="show-more-btn"
-              color="primary"
-              :disabled="isFetchingMore"
-              :loading="isFetchingMore"
-              text="Show More"
-              variant="text"
-              @click="showMore"
-            />
+          <div v-if="!isLoading && totalCount > pageSize" class="py-2 text-center">
+            <v-tooltip
+              id="show-more-tooltip"
+              aria-roledescription="tooltip"
+              attach
+              content-class="bg-white elevation-1 text-primary"
+              eager
+              open-delay="200"
+              :text="trim(`${hasMorePages ? '' : 'All messages loaded.'} Showing ${size(filteredNotifications)} of ${totalCount}`)"
+            >
+              <template #activator="{props}">
+                <v-btn
+                  id="show-more-btn"
+                  v-bind="props"
+                  aria-describedby="show-more-tooltip"
+                  :aria-disabled="isFetchingMore || !hasMorePages"
+                  :class="{'opacity-30': isFetchingMore || !hasMorePages}"
+                  color="primary"
+                  :loading="isFetchingMore"
+                  :ripple="hasMorePages"
+                  text="Show More"
+                  variant="text"
+                  @click="showMore"
+                />
+              </template>
+            </v-tooltip>
           </div>
         </section>
       </v-col>
@@ -262,7 +275,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {DateTime} from 'luxon'
-import {filter, find, findIndex, get, includes, intersection, isEmpty, last, map, noop, orderBy, reject, size} from 'lodash'
+import {filter, find, findIndex, get, includes, intersection, isEmpty, last, map, noop, orderBy, reject, size, trim} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
 import AcademicTimelineCategory from '@/components/student/profile/academic-timeline/AcademicTimelineCategory.vue'
 import AdvisingAppointment from '@/components/appointment/AdvisingAppointment'
@@ -295,6 +308,7 @@ const isFetchingMore = ref(false)
 const isLoading = ref(false)
 const isSaving = ref(false)
 const notifications = ref(undefined)
+const pageSize = ref(10)
 const selectedNotification = ref(undefined)
 const selectedMessage = computed(() => get(selectedNotification.value, 'object'))
 const selectedMessageAuthor = computed(() => get(selectedMessage.value, 'author') || get(selectedMessage.value, 'advisor'))
@@ -447,6 +461,7 @@ const onToggleArchive = () => {
     getArchivedUserTags(0).then(data => {
       archivedNotifications.value = filter(data.archived, 'object')
       archivePage.value = {loaded: size(data.archived), total: data.totalCount}
+      pageSize.value = data.pageSize
     }).finally(() => isLoading.value = false)
   }
 }
@@ -463,6 +478,7 @@ const refreshList = () => {
   return listUserTags(0).then(data => {
     notifications.value = filter(data.notifications, 'object')
     inboxPage.value = {loaded: size(data.notifications), total: data.totalCount}
+    pageSize.value = data.pageSize
     if (selectedNotification.value) {
       selectedNotification.value = find(notifications.value, {id: selectedNotification.value.id})
     }
@@ -480,6 +496,9 @@ const showDetail = notification => {
 }
 
 const showMore = () => {
+  if (isFetchingMore.value || !hasMorePages.value) {
+    return false
+  }
   const isArchive = showingArchive.value
   const [list, page, fetchPage, key] = isArchive
     ? [archivedNotifications, archivePage, getArchivedUserTags, 'archived']

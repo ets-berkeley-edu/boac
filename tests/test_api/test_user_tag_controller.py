@@ -136,7 +136,7 @@ class TestListUserTags:
     def test_peer_advisor_no_user_tags(self, client, fake_auth):
         """Allows a peer advisor, and returns an empty list when nobody has tagged them."""
         fake_auth.login(peer_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'totalCount': 0}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_peer_advisor(self, client, fake_auth, note):
         """Returns a peer advisor's tags on their department's peer notes, and nobody else's tags."""
@@ -156,7 +156,7 @@ class TestListUserTags:
     def test_no_user_tags(self, client, fake_auth):
         """Returns an empty list when nobody has tagged the current user."""
         fake_auth.login(coe_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'totalCount': 0}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_list_user_tags(self, client, fake_auth, note, comment):
         """Returns the current user's tags on notes and comments, newest first."""
@@ -238,7 +238,7 @@ class TestListUserTags:
         assert [n['id'] for n in notifications] == [user_tag.id]
         assert notifications[0]['userId'] == _user_id(coe_advisor_uid)
         fake_auth.login(l_s_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'totalCount': 0}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_note_with_comments(self, client, fake_auth, note):
         """A tag in a note carries the note with its comments."""
@@ -302,6 +302,7 @@ class TestListUserTags:
         fake_auth.login(coe_advisor_uid)
         api_json = self._api_list_user_tags(client)
         assert [n['id'] for n in api_json['notifications']] == [t.id for t in tags[:10]]
+        assert api_json['pageSize'] == 10
         assert api_json['totalCount'] == 11
 
     def test_pages(self, client, fake_auth):
@@ -314,15 +315,17 @@ class TestListUserTags:
             [tags[2].id, tags[3].id],
             [tags[4].id],
         ]
+        assert all(page['pageSize'] == 2 for page in pages)
         assert all(page['totalCount'] == 5 for page in pages)
-        assert self._api_list_user_tags(client, '?offset=6&limit=2') == {'notifications': [], 'totalCount': 5}
+        assert self._api_list_user_tags(client, '?offset=6&limit=2') == {'notifications': [], 'pageSize': 2, 'totalCount': 5}
 
     def test_invalid_page_params(self, client, fake_auth):
         """Rejects a limit or offset that isn't an integer, a negative offset, and a limit outside 1 to 100."""
         fake_auth.login(coe_advisor_uid)
         for query in ('?limit=foo', '?offset=foo', '?offset=-1', '?limit=0', '?limit=101'):
             self._api_list_user_tags(client, query, expected_status_code=400)
-        assert self._api_list_user_tags(client, '?limit=100')['totalCount'] == 0
+        # The largest page size allowed comes back as the page size.
+        assert self._api_list_user_tags(client, '?limit=100')['pageSize'] == 100
 
     def test_admin(self, client, fake_auth, note):
         """Admin users can list their own tags."""
@@ -349,7 +352,7 @@ class TestArchivedUserTags:
     def test_peer_advisor_no_archived_user_tags(self, client, fake_auth):
         """Allows a peer advisor, and returns an empty list when they have archived no tags."""
         fake_auth.login(peer_advisor_uid)
-        assert self._api_archived_user_tags(client) == {'archived': [], 'totalCount': 0}
+        assert self._api_archived_user_tags(client) == {'archived': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_peer_advisor(self, client, fake_auth, note):
         """Returns a peer advisor's archived tags on their department's peer notes, and nobody else's tags."""
@@ -369,7 +372,7 @@ class TestArchivedUserTags:
         """Returns an empty list when the current user has archived no tags."""
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
-        assert self._api_archived_user_tags(client) == {'archived': [], 'totalCount': 0}
+        assert self._api_archived_user_tags(client) == {'archived': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_archived_user_tags(self, client, fake_auth, note, comment):
         """Returns only the current user's archived tags, newest first."""
@@ -432,6 +435,7 @@ class TestArchivedUserTags:
         first = self._api_archived_user_tags(client, '?limit=2')
         second = self._api_archived_user_tags(client, '?offset=2&limit=2')
         assert [t['id'] for t in first['archived'] + second['archived']] == [t.id for t in archived_tags]
+        assert first['pageSize'] == second['pageSize'] == 2
         assert first['totalCount'] == second['totalCount'] == 3
         assert TestListUserTags._api_list_user_tags(client)['totalCount'] == 1
 
@@ -440,7 +444,7 @@ class TestArchivedUserTags:
         fake_auth.login(coe_advisor_uid)
         for query in ('?limit=foo', '?offset=foo', '?offset=-1', '?limit=0', '?limit=101'):
             self._api_archived_user_tags(client, query, expected_status_code=400)
-        assert self._api_archived_user_tags(client, '?limit=100')['totalCount'] == 0
+        assert self._api_archived_user_tags(client, '?limit=100')['pageSize'] == 100
 
     def test_admin(self, client, fake_auth, note):
         """Admin users can list their own archived tags."""
