@@ -8,6 +8,7 @@ Guidance for the Flask backend. The ground rules in the root `CLAUDE.md` (no com
 |---|---|---|
 | `boac/api/*_controller.py` | Routes: read and validate request params, check access, call models/merged, return JSON | SQL, data-loch calls, business logic that other endpoints could reuse |
 | `boac/api/util.py`, `*_api_utils.py` | Helpers shared by several controllers | |
+| `boac/jobs/` | Recurring background jobs that the scheduler loop in `boac/lib/background.py` runs. A job may use models, `merged/` and `externals/` | Flask request handling |
 | `boac/merged/` | Anything that combines BOA data (`boac/models/`) with data-loch or CalNet data. Most student data reaches the API through here | Flask request handling |
 | `boac/models/` | SQLAlchemy models and queries against the `boac` DB | Data-loch queries |
 | `boac/externals/` | Clients for external systems. All data-loch SQL lives in `data_loch.py` | Flask request handling |
@@ -71,7 +72,7 @@ Raise the classes in `boac/api/errors.py`. The handlers in `boac/api/error_handl
 
 ## Background tasks
 
-- `boac/lib/background.py` runs a scheduler loop in a daemon thread. `create_app()` starts it, once per process, through `initialize_scheduler_loop`. To add a recurring task, add a no-argument callable to `scheduled_methods()`. The loop runs each one every `BACKGROUND_TASK_LOOP_INTERVAL` seconds (`config/default.py`, 300 by default) and logs an exception rather than stopping. Its one task today is `run_user_tag_notifications` (see the SES section of `.claude/docs/external-services.md`).
+- `boac/lib/background.py` runs a scheduler loop in a daemon thread. `create_app()` starts it, once per process, through `initialize_scheduler_loop`. To add a recurring task, write it in `boac/jobs/` and add a no-argument callable to `scheduled_methods()`. The loop runs each one every `BACKGROUND_TASK_LOOP_INTERVAL` seconds (`config/default.py`, 300 by default) and logs an exception rather than stopping. Its one task today is `run_user_tag_notifications` (see the SES section of `.claude/docs/external-services.md`).
 - Every app process runs its own loop. A task that must not run twice at once should hand its work to `bg_execute(method)`, which takes a Postgres advisory lock and passes the method a separate `db_session`.
 - `BACKGROUND_TASKS` turns all of this off. `config/test.py` sets it to `False`, so tests never start the loop, and `bg_execute` then runs the method in the foreground.
 
@@ -79,6 +80,7 @@ Raise the classes in `boac/api/errors.py`. The handlers in `boac/api/error_handl
 
 - Use `app.logger`, with `.warning` for denied or unexpected requests and `.exception` inside `except` blocks.
 - **Never log personal or sensitive data:** no SIDs, names, emails, note text, grades, tokens, or request bodies. Log IDs that aren't personal (note id, cohort id, user id) and counts instead.
+- One deliberate exception: in email test mode (`EMAIL_TEST_MODE`), `ses.send_email` logs the intended recipient address and the test address that replaced it. With test mode off it logs no address.
 - Some existing code logs SIDs (e.g. `boac/merged/advising_notes_reports.py`, `boac/api/cache_utils.py`), and `_safe_execute` logs query parameters at debug level. Don't copy those patterns into new code. Mention them to the developer if you're working nearby.
 
 ## Config and secrets

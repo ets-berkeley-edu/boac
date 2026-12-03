@@ -64,6 +64,7 @@ See `boac/CLAUDE.md` for backend conventions: controllers, errors, database acce
 
 - **`boac/api/`** — Flask route controllers (one file per resource domain). Route registration happens in `boac/routes.py`.
 - **`boac/models/`** — SQLAlchemy ORM models backed by the `boac` PostgreSQL database. These represent BOA-owned data (notes, cohorts, degree templates, users).
+- **`boac/jobs/`** — Recurring background jobs (e.g. emailing people tagged in notes), run by the scheduler loop in `boac/lib/background.py`.
 - **`boac/merged/`** — The central aggregation layer. Functions here combine data from the BOA database (`boac/models/`) with external SIS/data-warehouse data (`boac/externals/data_loch.py`). Most API responses for student data flow through this layer.
 - **`boac/externals/`** — Clients for external systems: `data_loch.py` (read-only data warehouse with SIS/enrollment/grade data), `calnet.py` (LDAP-based UC Berkeley auth), `s3.py`/`sqs.py` (AWS).
 - **`boac/lib/`** — Shared utilities: `analytics.py`, `berkeley.py` (term/dept constants), `util.py` (general helpers, including S3 attachment handling and search snippets).

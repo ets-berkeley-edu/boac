@@ -44,14 +44,17 @@ MAX_NOTIFICATIONS_PER_RUN = 500
 
 
 def run_user_tag_notifications():
-    """Entry point for the scheduler loop. Does nothing unless notifications are turned on."""
-    if app.config['USER_TAG_NOTIFICATIONS_ENABLED']:
-        # The advisory lock keeps two app processes from sending the same notification at once.
-        bg_execute(method=send_pending_user_tag_notifications, thread_name='send_user_tag_notifications')
+    """Entry point for the scheduler loop."""
+    # The advisory lock keeps two app processes from sending the same notification at once.
+    bg_execute(method=send_pending_user_tag_notifications, thread_name='send_user_tag_notifications')
 
 
 def send_pending_user_tag_notifications(db_session=None):
-    """Send one email per tag that has not been announced yet, and return how many were sent, skipped and failed."""
+    """Send one email per tag that has not been announced yet, and return how many were sent, skipped and failed.
+
+    In email test mode without a test recipient address nothing really goes out, yet each tag counts as sent and is marked
+    so, which lets a test run work through the whole job.
+    """
     counts = {'sent': 0, 'skipped': 0, 'failed': 0}
     user_tags = UserTag.get_without_email_notification(limit=MAX_NOTIFICATIONS_PER_RUN)
     for user_tag in user_tags:
@@ -61,7 +64,10 @@ def send_pending_user_tag_notifications(db_session=None):
             if not message:
                 counts['skipped'] += 1
                 continue
-            ses.send_email(**message)
+            if not ses.send_email(**message):
+                app.logger.warning(f'No email address to send the notification for user tag {user_tag.id} to')
+                counts['skipped'] += 1
+                continue
             user_tag.mark_email_notification_sent()
             counts['sent'] += 1
         except Exception:
@@ -114,12 +120,9 @@ def _compose_message(user_tag):
     if not author:
         return None
     calnet_user = get_calnet_user_for_uid(app, recipient.uid)
-    recipient_address = calnet_user.get('email') or calnet_user.get('campusEmail')
-    if not recipient_address:
-        app.logger.warning(f'No email address for the recipient of user tag {user_tag.id}')
-        return None
     return {
-        'recipient_address': recipient_address,
+        # None when CalNet has no address. In test mode the message goes to the test address anyway.
+        'recipient_address': calnet_user.get('email') or calnet_user.get('campusEmail'),
         **compose_notification(
             recipient_first_name=calnet_user.get('firstName'),
             author_name=author.author_name,

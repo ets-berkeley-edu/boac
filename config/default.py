@@ -129,6 +129,12 @@ DEVELOPER_AUTH_PASSWORD = 'another secret'  # noqa: S105
 EMAIL_SENDER_ADDRESS = 'do.not.reply@boa.berkeley.edu'
 EMAIL_SENDER_NAME = 'BOA'
 
+# While True, BOA never emails the people a message is meant for. With a test recipient address, every message goes to
+# that address instead. With None, no email is sent at all, though the job still runs and marks tags as notified. Either
+# way, test mode logs the intended recipient. Set to False only where real people should be emailed.
+EMAIL_TEST_MODE = True
+EMAIL_TEST_RECIPIENT_ADDRESS = None
+
 # Notify BOA users when they are accessing boa-dev, boa-qa, and boa-demo. Unlike service announcements, this
 # warning can only be unpublished by setting config to None.
 FIXED_WARNING_ON_ALL_PAGES = None
@@ -205,10 +211,6 @@ THREADS_PER_PAGE = 2
 TIMEZONE = 'America/Los_Angeles'
 
 USER_SEARCH_HISTORY_MAX_SIZE = 5
-
-# Email people when they are tagged in a note or comment. Off by default so that a development or QA copy of the
-# database never sends mail to real people.
-USER_TAG_NOTIFICATIONS_ENABLED = False
 
 # This base-URL config should only be non-None in the "local" env where the Vue front-end runs on port 8080.
 VUE_LOCALHOST_BASE_URL = None
