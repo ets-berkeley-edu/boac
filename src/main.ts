@@ -1,5 +1,6 @@
 import Highcharts from 'highcharts/highcharts'
 import 'highcharts/highcharts-more'
+import 'highcharts/modules/heatmap'
 import 'highcharts/modules/sonification'
 import 'highcharts/modules/accessibility'
 import axios from 'axios'

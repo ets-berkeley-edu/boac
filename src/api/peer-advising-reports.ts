@@ -22,3 +22,23 @@ export function getPeerAdvisingNotesReport(peerAdvisingDepartmentId: number) {
   const url: string = `${utils.apiBaseUrl()}/api/peer_advising/${peerAdvisingDepartmentId}/report/notes`
   return axios.get(url).then(response => response.data)
 }
+
+export function getPeerAdvisingActivityReport(peerAdvisingDepartmentId: number, weekStart: string) {
+  const url: string = `${utils.apiBaseUrl()}/api/peer_advising/${peerAdvisingDepartmentId}/report/activity`
+  return axios.get(url, {params: {weekStart}}).then(response => response.data)
+}
+
+export function getPeerAdvisingWeeklyActivityReport(peerAdvisingDepartmentId: number) {
+  const url: string = `${utils.apiBaseUrl()}/api/peer_advising/${peerAdvisingDepartmentId}/report/activity/weekly`
+  return axios.get(url).then(response => response.data)
+}
+
+export function getPeerAdvisingMonthActivityReport(peerAdvisingDepartmentId: number, month: string) {
+  const url: string = `${utils.apiBaseUrl()}/api/peer_advising/${peerAdvisingDepartmentId}/report/activity/month`
+  return axios.get(url, {params: {month}}).then(response => response.data)
+}
+
+export function getPeerAdvisingYearActivityReport(peerAdvisingDepartmentId: number, year: number) {
+  const url: string = `${utils.apiBaseUrl()}/api/peer_advising/${peerAdvisingDepartmentId}/report/activity/year`
+  return axios.get(url, {params: {year}}).then(response => response.data)
+}
