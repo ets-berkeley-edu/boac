@@ -39,3 +39,47 @@ export type PeerAdvisingManagerReport = {
   peerAdvisingDepartment: PeerAdvisingDepartment,
   totalPeerAdvisingNoteCount: number
 }
+
+export type PeerAdvisingActivityCell = {
+  count: number,
+  date: string,
+  dayOfWeek: number,
+  hour: number
+}
+
+export type PeerAdvisingActivityReport = {
+  cells: PeerAdvisingActivityCell[],
+  totalCount: number,
+  weekStart: string
+}
+
+export type PeerAdvisingWeeklyActivityReport = {
+  firstHour: number | null,
+  lastHour: number | null,
+  maxHourlyCount: number,
+  weeks: {
+    noteCount: number,
+    weekStart: string
+  }[]
+}
+
+export type PeerAdvisingMonthActivityReport = {
+  days: {
+    count: number,
+    date: string
+  }[],
+  earliestNoteDate: string | null,
+  maxDailyCount: number,
+  month: string,
+  totalCount: number
+}
+
+export type PeerAdvisingYearActivityReport = {
+  earliestNoteDate: string | null,
+  months: {
+    month: number,
+    noteCount: number
+  }[],
+  totalCount: number,
+  year: number
+}

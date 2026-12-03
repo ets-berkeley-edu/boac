@@ -58,12 +58,20 @@
         </div>
       </v-col>
     </v-row>
+    <v-row>
+      <v-col cols="12">
+        <div class="border-t-md mt-2 pt-4">
+          <PeerAdvisingActivityTracker :peer-advising-department="peerAdvisingDepartment" />
+        </div>
+      </v-col>
+    </v-row>
   </v-container>
 </template>
 
 <script setup lang="ts">
 import {onMounted, ref} from 'vue'
 import type {PropType} from 'vue'
+import PeerAdvisingActivityTracker from '@/components/peer/reports/PeerAdvisingActivityTracker.vue'
 import PeerAdvisingNotesReport from '@/components/peer/reports/PeerAdvisingNotesReport.vue'
 import type {PeerAdvisingDepartment} from '@/lib/types'
 import type {PeerAdvisingManagerReport} from '@/lib/types-peer-advising'

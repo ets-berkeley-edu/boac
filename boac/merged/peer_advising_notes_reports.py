@@ -23,6 +23,7 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 ENHANCEMENTS, OR MODIFICATIONS.
 """
 
+from flask import current_app as app
 from sqlalchemy import text
 
 from boac import db
@@ -209,6 +210,77 @@ def get_notes_created_by_peer_advisors(peer_advising_department_id, timeframe_mo
             'created_at': row['created_at'],
         })
     return list(peer_advisors_by_uid.values())
+
+
+# Notes that count toward peer advising activity: published, top-level notes of one peer advising department.
+COUNTABLE_NOTE_CONDITIONS = """
+          n.peer_advising_department_id = :peer_advising_department_id
+          AND n.deleted_at IS NULL
+          AND n.is_draft IS FALSE
+          AND n.parent_note_id IS NULL
+"""
+
+
+def get_peer_advising_note_activity(peer_advising_department_id, start_date, end_date):
+    """Count notes per local date and hour, for local dates from start_date (inclusive) to end_date (exclusive)."""
+    sql = f"""
+        SELECT
+          CAST(n.created_at AT TIME ZONE :timezone AS DATE) AS local_date,
+          CAST(EXTRACT(HOUR FROM n.created_at AT TIME ZONE :timezone) AS INTEGER) AS local_hour,
+          COUNT(*) AS count
+        FROM notes n
+        WHERE {COUNTABLE_NOTE_CONDITIONS}
+          AND n.created_at >= CAST(:start_date AS TIMESTAMP) AT TIME ZONE :timezone
+          AND n.created_at < CAST(:end_date AS TIMESTAMP) AT TIME ZONE :timezone
+        GROUP BY local_date, local_hour
+        ORDER BY local_date, local_hour
+    """
+    params = {
+        'end_date': end_date,
+        'peer_advising_department_id': peer_advising_department_id,
+        'start_date': start_date,
+        'timezone': app.config['TIMEZONE'],
+    }
+    return [
+        {'date': row['local_date'], 'hour': row['local_hour'], 'count': row['count']}
+        for row in db.session.execute(text(sql), params).mappings()
+    ]
+
+
+def get_peer_advising_note_counts_by_day(peer_advising_department_id, start_date, end_date):
+    """Count notes per local date, for local dates from start_date (inclusive) to end_date (exclusive)."""
+    sql = f"""
+        SELECT
+          CAST(n.created_at AT TIME ZONE :timezone AS DATE) AS local_date,
+          COUNT(*) AS count
+        FROM notes n
+        WHERE {COUNTABLE_NOTE_CONDITIONS}
+          AND n.created_at >= CAST(:start_date AS TIMESTAMP) AT TIME ZONE :timezone
+          AND n.created_at < CAST(:end_date AS TIMESTAMP) AT TIME ZONE :timezone
+        GROUP BY local_date
+        ORDER BY local_date
+    """
+    params = {
+        'end_date': end_date,
+        'peer_advising_department_id': peer_advising_department_id,
+        'start_date': start_date,
+        'timezone': app.config['TIMEZONE'],
+    }
+    return [{'date': row['local_date'], 'count': row['count']} for row in db.session.execute(text(sql), params).mappings()]
+
+
+def get_peer_advising_earliest_note_date(peer_advising_department_id):
+    """Local date of the department's oldest counted note, or None."""
+    sql = f"""
+        SELECT CAST(MIN(n.created_at) AT TIME ZONE :timezone AS DATE) AS earliest
+        FROM notes n
+        WHERE {COUNTABLE_NOTE_CONDITIONS}
+    """
+    params = {
+        'peer_advising_department_id': peer_advising_department_id,
+        'timezone': app.config['TIMEZONE'],
+    }
+    return db.session.execute(text(sql), params).mappings().first()['earliest']
 
 
 def get_peer_advising_note_template_usage(peer_advising_department_id):
