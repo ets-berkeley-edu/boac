@@ -307,7 +307,8 @@ def get_sections(term, section_ids, primary_only=False):
                  AND sis_data.sis_sections.sis_section_id IN ({utils.in_op(section_ids)}){clause}
             ORDER BY sis_data.sis_sections.sis_course_name ASC,
                      sis_data.sis_sections.sis_instruction_format DESC,
-                     sis_data.sis_sections.sis_section_num ASC"""
+                     sis_data.sis_sections.sis_section_num ASC,
+                     sis_data.sis_sections.meeting_days ASC"""
     app.logger.info(sql)
     results = data_loch.safe_execute_rds(sql)
 
