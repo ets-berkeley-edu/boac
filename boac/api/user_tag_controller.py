@@ -56,32 +56,37 @@ def list_user_tags():
     return tolerant_jsonify(_get_page_of_user_tags(archived=False, key='notifications'))
 
 
-@app.route('/api/user_tag/<user_tag_id>', methods=['PATCH'])
+@app.route('/api/user_tags', methods=['PATCH'])
 @advisor_or_peer_advisor_required
-def update_user_tag(user_tag_id):
-    if not is_int(user_tag_id):
-        raise BadRequestError('Invalid user tag id')
-
+def update_user_tags():
+    # The /messages page acts on a whole note, appointment or eForm at once, so one request updates all of its tags.
     params = request.get_json(silent=True)
-    if not isinstance(params, dict) or not params or set(params) - UPDATABLE_FLAGS:
-        raise BadRequestError('Request body must contain archivedByUser, readByUser, or both, and nothing else')
-    for key, value in params.items():
+    if not isinstance(params, dict):
+        raise BadRequestError('Request body must be a JSON object')
+    ids = params.get('ids')
+    if not isinstance(ids, list) or not ids or not all(isinstance(i, int) and not isinstance(i, bool) for i in ids):
+        raise BadRequestError('ids must be a non-empty list of user tag ids')
+    flags = {key: value for key, value in params.items() if key != 'ids'}
+    if not flags or set(flags) - UPDATABLE_FLAGS:
+        raise BadRequestError('Request body must contain archivedByUser, readByUser, or both, and nothing else besides ids')
+    for key, value in flags.items():
         if not isinstance(value, bool):
             raise BadRequestError(f'{key} must be true or false')
 
     user_id = current_user.get_id()
-    user_tag = UserTag.update_flags(
-        int(user_tag_id),
+    # Ids that aren't the user's own active tags are skipped, so a tag removed since the page loaded doesn't fail the rest.
+    user_tags = UserTag.update_flags(
+        ids,
         user_id,
-        read_by_user=params.get('readByUser'),
-        archived_by_user=params.get('archivedByUser'),
+        read_by_user=flags.get('readByUser'),
+        archived_by_user=flags.get('archivedByUser'),
     )
-    if not user_tag:
+    if not user_tags:
         raise ResourceNotFoundError('User tag not found')
-
-    api_json = user_tag.to_api_json()
-    api_json['myUnreadMessageCount'] = UserTag.get_unread_count(user_id)
-    return tolerant_jsonify(api_json)
+    return tolerant_jsonify({
+        'myUnreadMessageCount': UserTag.get_unread_count(user_id),
+        'userTags': [user_tag.to_api_json() for user_tag in user_tags],
+    })
 
 
 def _get_page_of_user_tags(archived, key):
@@ -90,11 +95,11 @@ def _get_page_of_user_tags(archived, key):
     if not 1 <= limit <= MAX_PAGE_LIMIT or offset < 0:
         raise BadRequestError(f'limit must be 1 to {MAX_PAGE_LIMIT}, and offset must not be negative')
     user_id = current_user.get_id()
-    user_tags = UserTag.get_all_for_user(user_id, archived=archived, limit=limit, offset=offset)
+    groups = UserTag.get_groups_for_user(user_id, archived=archived, limit=limit, offset=offset)
     return {
-        key: _build_notifications_feed(user_tags),
+        key: _build_notifications_feed(groups),
         'pageSize': limit,
-        'totalCount': UserTag.count_for_user(user_id, archived=archived),
+        'totalCount': UserTag.count_groups_for_user(user_id, archived=archived),
     }
 
 
@@ -107,31 +112,31 @@ def _get_int_param(name, default):
     return int(value)
 
 
-def _build_notifications_feed(user_tags):
-    comment_ids = []
-    note_ids = []
-    for tag in user_tags:
-        if tag.object_type == 'comment':
-            comment_ids.append(tag.object_id)
-        elif tag.object_type == 'note':
-            note_ids.append(tag.object_id)
+def _build_notifications_feed(groups):
+    newest_tags = [group['user_tags'][0] for group in groups]
+    comment_ids = [tag.object_id for tag in newest_tags if tag.object_type == 'comment']
+    note_ids = [tag.object_id for tag in newest_tags if tag.object_type == 'note']
     comments = {comment.id: comment for comment in Comment.fetch_by_ids(comment_ids)}
     parent_ids = {comment.comment_parent_id for comment in comments.values()}
     comment_parents = CommentParent.find_by_ids(parent_ids) if parent_ids else []
 
     notes = {note.id: note for note in Note.find_by_ids(note_ids)}
-    # Each tag's object is the note, appointment or eForm the tag sits in, with all of that record's comments.
-    # For a tag in a comment, objectId and objectType still name the tagged comment.
+    # Each item's object is the note, appointment or eForm its tags sit in, with all of that record's comments.
     objects = get_user_tag_objects(list(notes.values()), list(comments.values()), comment_parents)
     student_sids = {sid for sid in (get_user_tag_object_sid(o) for o in objects.values()) if sid}
     students_by_sid = {student.get('sid'): student for student in get_students_by_sids(list(student_sids))} if len(student_sids) else []
 
     feed = []
-    for tag in user_tags:
-        tag_object = objects.get((tag.object_type, tag.object_id))
+    for group, newest_tag in zip(groups, newest_tags, strict=True):
+        tag_object = objects.get((newest_tag.object_type, newest_tag.object_id))
+        user_tags = [tag.to_api_json() for tag in group['user_tags']]
         feed_item = {
-            **tag.to_api_json(),
+            'archivedByUser': group['archived_by_user'],
+            # The newest tag's time, which also sets the item's place in the list.
+            'createdAt': user_tags[0]['createdAt'],
             'object': tag_object,
+            'readByUser': group['read_by_user'],
+            'userTags': user_tags,
         }
         student_sid = get_user_tag_object_sid(tag_object)
         if (student_sid and students_by_sid.get(student_sid)):

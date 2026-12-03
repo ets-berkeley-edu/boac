@@ -57,7 +57,7 @@ class UserTag(object):
 
     @property
     def id(self):
-        # The user_tags row id. BOA builds the Messages page element ids from it and object_type.
+        # The user_tags row id. The Messages page groups tags by note, appointment or eForm, so its element ids don't use it.
         return self.data.get('id')
 
     @id.setter

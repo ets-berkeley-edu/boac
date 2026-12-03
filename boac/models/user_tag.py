@@ -23,13 +23,36 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 ENHANCEMENTS, OR MODIFICATIONS.
 """
 
-from sqlalchemy import and_
+from sqlalchemy import and_, text
 from sqlalchemy.dialects.postgresql import ENUM
 
 from boac import db, std_commit
 from boac.lib.util import find_user_tag_uids, strip_user_tags, to_iso_format, utc_now
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.base import Base
+
+# The user's active tags grouped by the record they sit in. A tag in a note or a note comment belongs to the top-level
+# note, and a tag in an appointment or eForm comment belongs to its comment_parents row. A tag whose note or comment
+# row is gone stays in a group of its own.
+_GROUPS_SQL = """
+    SELECT * FROM (
+        SELECT
+            ARRAY_AGG(t.id ORDER BY t.created_at DESC, t.id DESC) AS user_tag_ids,
+            BOOL_AND(t.archived_by_user) AS archived_by_user,
+            BOOL_AND(t.read_by_user) AS read_by_user,
+            MAX(t.created_at) AS latest_created_at,
+            MAX(t.id) AS latest_id
+        FROM user_tags t
+        LEFT JOIN notes n ON t.object_type = 'note' AND n.id = t.object_id
+        LEFT JOIN comments c ON t.object_type = 'comment' AND c.id = t.object_id
+        WHERE t.user_id = :user_id AND t.deleted_at IS NULL
+        GROUP BY COALESCE(
+            'note-' || COALESCE(n.parent_note_id, n.id),
+            'comment_parent-' || c.comment_parent_id,
+            'user_tag-' || t.id
+        )
+    ) AS user_tag_groups
+"""
 
 user_tag_object_type_enum = ENUM(
     'note',
@@ -136,25 +159,22 @@ class UserTag(Base):
         std_commit()
 
     @classmethod
-    def find_by_id_for_user(cls, user_tag_id, user_id):
-        return cls.query.filter(
+    def update_flags(cls, user_tag_ids, user_id, read_by_user=None, archived_by_user=None):
+        # Updates the user's own active tags among user_tag_ids. Other ids are skipped, so the result can be shorter.
+        user_tags = cls.query.filter(
             and_(
-                cls.id == user_tag_id,
+                cls.id.in_([int(i) for i in user_tag_ids]),
                 cls.user_id == user_id,
                 cls.deleted_at == None,  # noqa: E711
             ),
-        ).first()
-
-    @classmethod
-    def update_flags(cls, user_tag_id, user_id, read_by_user=None, archived_by_user=None):
-        user_tag = cls.find_by_id_for_user(user_tag_id, user_id)
-        if user_tag:
+        ).all() if user_tag_ids else []
+        for user_tag in user_tags:
             if read_by_user is not None:
                 user_tag.read_by_user = read_by_user
             if archived_by_user is not None:
                 user_tag.archived_by_user = archived_by_user
-            std_commit()
-        return user_tag
+        std_commit()
+        return user_tags
 
     @classmethod
     def get_active_user_ids(cls, object_id, object_type):
@@ -170,29 +190,47 @@ class UserTag(Base):
         return {row.user_id for row in rows}
 
     @classmethod
-    def get_all_for_user(cls, user_id, archived=False, limit=10, offset=0):
-        return cls._query_for_user(user_id, archived).order_by(cls.created_at.desc(), cls.id.desc()).offset(offset).limit(limit).all()
-
-    @classmethod
-    def count_for_user(cls, user_id, archived=False):
-        return cls._query_for_user(user_id, archived).count()
-
-    @classmethod
-    def _query_for_user(cls, user_id, archived):
+    def get_all_for_user(cls, user_id):
         return cls.query.filter(
-            and_(cls.user_id == user_id, cls.deleted_at == None, cls.archived_by_user == archived),  # noqa: E711
-        )
+            and_(cls.user_id == user_id, cls.deleted_at == None),  # noqa: E711
+        ).order_by(cls.created_at.desc(), cls.id.desc()).all()
+
+    @classmethod
+    def get_groups_for_user(cls, user_id, archived=False, limit=10, offset=0):
+        """Return a page of the user's tags grouped by the note, appointment or eForm they sit in, newest group first.
+
+        Each group is a dict of user_tags (newest first), read_by_user and archived_by_user. A group counts as read only
+        when all its tags are read, and as archived only when all its tags are archived, so a new mention brings it back.
+        """
+        sql = f"""{_GROUPS_SQL}
+            WHERE archived_by_user = :archived
+            ORDER BY latest_created_at DESC, latest_id DESC
+            OFFSET :offset LIMIT :limit"""
+        rows = db.session.execute(
+            text(sql),
+            {'archived': archived, 'limit': limit, 'offset': offset, 'user_id': user_id},
+        ).mappings().all()
+        tag_ids = [tag_id for row in rows for tag_id in row['user_tag_ids']]
+        tags_by_id = {t.id: t for t in cls.query.filter(cls.id.in_(tag_ids)).all()} if tag_ids else {}
+        return [
+            {
+                'archived_by_user': row['archived_by_user'],
+                'read_by_user': row['read_by_user'],
+                'user_tags': [tags_by_id[tag_id] for tag_id in row['user_tag_ids']],
+            }
+            for row in rows
+        ]
+
+    @classmethod
+    def count_groups_for_user(cls, user_id, archived=False):
+        sql = f'SELECT COUNT(*) FROM ({_GROUPS_SQL} WHERE archived_by_user = :archived) AS g'
+        return db.session.execute(text(sql), {'archived': archived, 'user_id': user_id}).scalar()
 
     @classmethod
     def get_unread_count(cls, user_id):
-        return cls.query.filter(
-            and_(
-                cls.user_id == user_id,
-                cls.deleted_at == None,  # noqa: E711
-                cls.archived_by_user == False,  # noqa: E712
-                cls.read_by_user == False,  # noqa: E712
-            ),
-        ).count()
+        # Counts inbox groups, to match the /messages list: one per note, appointment or eForm with any unread tag.
+        sql = f'SELECT COUNT(*) FROM ({_GROUPS_SQL} WHERE archived_by_user IS FALSE AND read_by_user IS FALSE) AS g'
+        return db.session.execute(text(sql), {'user_id': user_id}).scalar()
 
     @classmethod
     def strip_tags_for_search(cls, body):

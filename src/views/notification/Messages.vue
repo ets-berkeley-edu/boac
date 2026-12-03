@@ -58,7 +58,7 @@
           <ul v-if="!isLoading && size(filteredNotifications)">
             <li
               v-for="notification in filteredNotifications"
-              :key="notification.id"
+              :key="messageKey(notification)"
               class="border-b-sm list-no-bullets"
               :class="{
                 'bg-pale-blue': isSelected(notification)
@@ -66,7 +66,7 @@
             >
               <div class="d-flex align-start justify-space-between py-2">
                 <button
-                  :id="`${notification.objectType}-${notification.id}-select-btn`"
+                  :id="`${messageKey(notification)}-select-btn`"
                   :aria-current="isSelected(notification) ? 'true' : undefined"
                   class="d-block message-select-btn px-1 px-lg-2"
                   :class="{
@@ -78,12 +78,12 @@
                 >
                   <div class="d-flex align-baseline justify-space-between" :class="{'font-weight-bold': !notification.readByUser}">
                     <div
-                      :id="`${notification.objectType}-${notification.id}-tag-created-by`"
+                      :id="`${messageKey(notification)}-author`"
                       class="mr-1 text-truncate"
                     >
                       {{ authorName(notification) }}
                     </div>
-                    <div :id="`${notification.objectType}-${notification.id}-tag-created-at`">{{ dateOrTime(notification.createdAt) }}</div>
+                    <div :id="`${messageKey(notification)}-date`">{{ dateOrTime(messageDate(notification.object)) }}</div>
                   </div>
                   <div class="d-flex align-center justify-space-between">
                     <AcademicTimelineCategory
@@ -94,19 +94,19 @@
                     />
                     <span
                       v-if="get(notification.object, 'student')"
-                      :id="`${notification.objectType}-${notification.id}-student`"
+                      :id="`${messageKey(notification)}-student`"
                       class="d-block text-medium-emphasis text-truncate"
                     >
                       {{ notification.object.student.name }} ({{ notification.object.student.sid }})
                     </span>
                   </div>
-                  <div :id="`${notification.objectType}-${notification.id}-subject`" class="d-block font-weight-bold">
+                  <div :id="`${messageKey(notification)}-subject`" class="d-block font-weight-bold">
                     {{ messageTitle(notification.object) }}
                   </div>
-                  <div :id="`${notification.objectType}-${notification.id}-body`" class="w-100">
+                  <div :id="`${messageKey(notification)}-body`" class="w-100">
                     <div
                       class="line-clamp-2"
-                      v-html="stripHtmlAndSummarize(get(taggedItem(notification), 'body') || '', get(taggedItem(notification), 'taggedUsers'))"
+                      v-html="stripHtmlAndSummarize(messageText(notification.object), get(notification.object, 'taggedUsers'))"
                     />
                   </div>
                 </button>
@@ -114,7 +114,7 @@
                   <v-menu eager>
                     <template #activator="{ props }">
                       <v-btn
-                        :id="`${notification.objectType}-${notification.id}-context-menu-btn`"
+                        :id="`${messageKey(notification)}-context-menu-btn`"
                         height="1.5rem"
                         width="1.5rem"
                         :icon="mdiDotsHorizontalCircleOutline"
@@ -123,7 +123,7 @@
                       />
                     </template>
                     <v-list
-                      :key="`${notification.id}-${notification.readByUser}`"
+                      :key="`${messageKey(notification)}-${notification.readByUser}`"
                       color="primary"
                       density="compact"
                       item-props
@@ -275,7 +275,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {DateTime} from 'luxon'
-import {filter, find, findIndex, get, includes, intersection, isEmpty, last, map, noop, orderBy, reject, size, trim} from 'lodash'
+import {every, filter, find, findIndex, get, includes, intersection, isEmpty, keyBy, last, map, noop, orderBy, reject, size, trim} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
 import AcademicTimelineCategory from '@/components/student/profile/academic-timeline/AcademicTimelineCategory.vue'
 import AdvisingAppointment from '@/components/appointment/AdvisingAppointment'
@@ -284,7 +284,7 @@ import AdvisingComments from '@/components/comment/AdvisingComments'
 import AuthorDetails from '@/components/note/AuthorDetails'
 import MessageFilters from '@/components/notification/MessageFilters'
 import TimelineDate from '@/components/student/profile/TimelineDate'
-import {archiveUserTag, getArchivedUserTags, listUserTags, markUserTagRead, markUserTagUnread, unarchiveUserTag} from '@/api/user-tags.ts'
+import {archiveUserTags, getArchivedUserTags, listUserTags, markUserTagsRead, markUserTagsUnread, unarchiveUserTags} from '@/api/user-tags.ts'
 import {shouldDisplayUpdatedAt, stripHtmlAndSummarize, summarizeNoteForAcademicTimeline} from '@/lib/note.ts'
 import {alertScreenReader, pluralize, putFocusNextTick, studentRoutePath} from '@/lib/utils'
 import {useContextStore} from '@/stores/context'
@@ -321,10 +321,10 @@ const MESSAGE_TYPES = {
   note: {name: 'Advising Note'}
 }
 const NOTIFICATION_ACTIONS = {
-  archive: {execute: archiveUserTag, announcement: 'Message archived'},
-  read: {execute: markUserTagRead, announcement: 'Message marked read'},
-  unarchive: {execute: unarchiveUserTag, announcement: 'Message moved out of the archive'},
-  unread: {execute: markUserTagUnread, announcement: 'Message marked unread'}
+  archive: {execute: archiveUserTags, announcement: 'Message archived'},
+  read: {execute: markUserTagsRead, announcement: 'Message marked read'},
+  unarchive: {execute: unarchiveUserTags, announcement: 'Message moved out of the archive'},
+  unread: {execute: markUserTagsUnread, announcement: 'Message marked unread'}
 }
 const TODAY = DateTime.now()
 
@@ -348,9 +348,20 @@ watch(filtersApplied, () => {
   alertScreenReader(`Showing ${pluralize('message', size(filteredNotifications.value))}`)
 })
 
-const authorName = message => {
-  const item = taggedItem(message)
-  return get(item, 'author.name') || get(item, 'advisor.name')
+const applyUpdatedTags = (notification, data) => {
+  const updatedById = keyBy(data.userTags, 'id')
+  notification.userTags = map(notification.userTags, tag => updatedById[tag.id] || tag)
+  notification.archivedByUser = every(notification.userTags, 'archivedByUser')
+  notification.readByUser = every(notification.userTags, 'readByUser')
+  currentUser.myUnreadMessageCount = data.myUnreadMessageCount
+}
+
+const authorName = notification => {
+  // Who wrote the newest mention of the user
+  const message = notification.object
+  const taggedObjectId = notification.userTags[0].objectId
+  const mention = isNewestTagInRecord(notification) ? message : find(message.comments, {id: taggedObjectId})
+  return get(mention, 'author.name') || get(message, 'author.name') || get(message, 'advisor.name')
 }
 
 const commentsEnabled = message => {
@@ -380,9 +391,15 @@ const getAllowedActions = notification => {
   ]
 }
 
-const isNewer = (a, b) => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && a.id > b.id)
+const isNewer = (a, b) => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && newestTagId(a) > newestTagId(b))
 
-const isSelected = notification => get(selectedNotification.value, 'id') === notification.id
+// A note's own tags have object type 'note' and the note's id. Any other tag sits in one of the record's comments.
+const isNewestTagInRecord = notification => {
+  const newestTag = notification.userTags[0]
+  return newestTag.objectType === 'note' && newestTag.objectId === notification.object.id
+}
+
+const isSelected = notification => !!selectedNotification.value && messageKey(selectedNotification.value) === messageKey(notification)
 
 const matchesFilters = message => {
   if (includes(filtersApplied.value, 'all')) {
@@ -398,9 +415,15 @@ const matchesFilters = message => {
   return isEmpty(typeFilters) || includes(typeFilters, message.object.type)
 }
 
+const messageDate = message => message.startsAt || message.createdAt
+
+const messageKey = notification => `${notification.object.type}-${notification.object.id}`
+
 const messageLabel = message => {
   return message.type === 'note' && message.peerAdvisingDepartmentId ? 'Peer Note' : MESSAGE_TYPES[message.type].name
 }
+
+const messageText = message => message.body || message.message || ''
 
 const messageTitle = message => {
   if (message.type === 'note') {
@@ -414,31 +437,34 @@ const messageTitle = message => {
 
 const moveBetweenLists = notification => {
   // Archiving moves a notification from the inbox to the archive, and unarchiving moves it back.
-  const index = findIndex(filteredNotifications.value, {id: notification.id})
+  const key = messageKey(notification)
+  const index = findIndex(filteredNotifications.value, n => messageKey(n) === key)
   const [fromList, fromPage, toList, toPage] = notification.archivedByUser
     ? [notifications, inboxPage, archivedNotifications, archivePage]
     : [archivedNotifications, archivePage, notifications, inboxPage]
-  fromList.value = reject(fromList.value, {id: notification.id})
+  fromList.value = reject(fromList.value, n => messageKey(n) === key)
   // Update loaded and total counts for the list it was removed from.
   fromPage.value = {loaded: fromPage.value.loaded - 1, total: fromPage.value.total - 1}
   if (toList.value) {
     const wasFullyLoaded = toPage.value.loaded >= toPage.value.total
     const oldestLoaded = last(toList.value)
     if (wasFullyLoaded || !oldestLoaded || isNewer(notification, oldestLoaded)) {
-      toList.value = orderBy([...toList.value, notification], ['createdAt', 'id'], ['desc', 'desc'])
+      toList.value = orderBy([...toList.value, notification], ['createdAt', newestTagId], ['desc', 'desc'])
       // Update loaded and total counts for the list it was added to.
       toPage.value = {loaded: toPage.value.loaded + 1, total: toPage.value.total + 1}
     } else {
-      // An older tag belongs to a page not fetched yet.
+      // An older item belongs to a page not fetched yet.
       toPage.value = {...toPage.value, total: toPage.value.total + 1}
     }
   }
-  if (get(selectedNotification.value, 'id') === notification.id) {
+  if (isSelected(notification)) {
     selectedNotification.value = undefined
   }
   const neighbor = filteredNotifications.value[index] || filteredNotifications.value[index - 1]
-  putFocusNextTick(neighbor ? `${neighbor.objectType}-${neighbor.id}-select-btn` : 'toggle-archive-btn')
+  putFocusNextTick(neighbor ? `${messageKey(neighbor)}-select-btn` : 'toggle-archive-btn')
 }
+
+const newestTagId = notification => notification.userTags[0].id
 
 const onSaveComment = comment => {
   const commentParentId = comment.parentNoteId || comment.parentId
@@ -467,10 +493,10 @@ const onToggleArchive = () => {
 }
 
 const permalinkAnchor = notification => {
+  // Link to the newest mention: the record itself, or the comment that holds the tag.
   const message = notification.object
   const messageAnchor = `timeline-${message.type}-${message.id}`
-  const isTagInNote = notification.objectType === 'note' && notification.objectId === message.id
-  return isTagInNote ? messageAnchor : `${messageAnchor}_comment-${notification.objectId}`
+  return isNewestTagInRecord(notification) ? messageAnchor : `${messageAnchor}_comment-${notification.userTags[0].objectId}`
 }
 
 const refreshList = () => {
@@ -480,7 +506,7 @@ const refreshList = () => {
     inboxPage.value = {loaded: size(data.notifications), total: data.totalCount}
     pageSize.value = data.pageSize
     if (selectedNotification.value) {
-      selectedNotification.value = find(notifications.value, {id: selectedNotification.value.id})
+      selectedNotification.value = find(notifications.value, isSelected)
     }
   }).finally(() => isLoading.value = false)
 }
@@ -488,9 +514,8 @@ const refreshList = () => {
 const showDetail = notification => {
   selectedNotification.value = notification
   if (!notification.readByUser) {
-    markUserTagRead(notification.id).then(data => {
-      notification.readByUser = data.readByUser
-      currentUser.myUnreadMessageCount = data.myUnreadMessageCount
+    markUserTagsRead(map(notification.userTags, 'id')).then(data => {
+      applyUpdatedTags(notification, data)
     })
   }
 }
@@ -505,38 +530,27 @@ const showMore = () => {
     : [notifications, inboxPage, listUserTags, 'notifications']
   isFetchingMore.value = true
   fetchPage(page.value.loaded).then(data => {
-    // A tag created since the last page pushes the rest down one place, so a new page can repeat a tag already shown.
-    const shownIds = new Set(map(list.value, 'id'))
-    const added = filter(data[key], notification => notification.object && !shownIds.has(notification.id))
+    // A new tag since the last page moves its item to the top and pushes the rest down, so a page can repeat an item.
+    const shownKeys = new Set(map(filter(list.value, 'object'), messageKey))
+    const added = filter(data[key], notification => notification.object && !shownKeys.has(messageKey(notification)))
     list.value = [...list.value, ...added]
     page.value = {loaded: page.value.loaded + size(data[key]), total: data.totalCount}
     const firstShown = find(added, matchesFilters)
     if (firstShown) {
-      putFocusNextTick(`${firstShown.objectType}-${firstShown.id}-select-btn`)
+      putFocusNextTick(`${messageKey(firstShown)}-select-btn`)
     }
     alertScreenReader(`${pluralize('more message', size(added))} loaded`)
   }).finally(() => isFetchingMore.value = false)
-}
-
-const taggedItem = notification => {
-  // The note or comment that mentions the user.
-  const message = notification.object
-  if (notification.objectType === 'note' && notification.objectId === message.id) {
-    return message
-  }
-  return find(message.comments, {id: notification.objectId}) || message
 }
 
 const updateNotification = (actionOption, notification) => {
   if (actionOption.value) {
     const action = NOTIFICATION_ACTIONS[actionOption.id]
     if (action && action.execute) {
-      action.execute(notification.id).then(data => {
+      action.execute(map(notification.userTags, 'id')).then(data => {
         const previouslyArchived = notification.archivedByUser
-        notification.archivedByUser = data.archivedByUser
-        notification.readByUser = data.readByUser
-        currentUser.myUnreadMessageCount = data.myUnreadMessageCount
-        if (previouslyArchived !== data.archivedByUser) {
+        applyUpdatedTags(notification, data)
+        if (previouslyArchived !== notification.archivedByUser) {
           moveBetweenLists(notification)
         }
         alertScreenReader(action.announcement)
