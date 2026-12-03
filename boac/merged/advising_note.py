@@ -33,6 +33,7 @@ from os import path
 import pytz
 import zipstream
 from flask import current_app as app
+from flask import g, has_request_context
 from flask_login import current_user
 
 from boac.externals import data_loch, s3
@@ -53,9 +54,11 @@ from boac.lib.util import (
 )
 from boac.merged.advisor_attributes import add_advisor_attributes
 from boac.merged.user_tag import get_tagged_users_by_body, replace_tags_with_names
+from boac.models.authorized_user import AuthorizedUser
 from boac.models.note import Note
 from boac.models.note_attachment import NoteAttachment
 from boac.models.note_read import NoteRead
+from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
 
 """Provide advising note data from local and external sources."""
 
@@ -89,10 +92,23 @@ def can_current_user_edit_note(note):
                 user_id=current_user.get_id(),
             )
         if is_peer_advisor_manager(current_user, note.peer_advising_department_id):
-            can_edit_note = _has_peer_advising_role_type('peer_advisor_manager')
+            # A PAM oversees the peer advisors' notes and comments, not those of other PAMs in the department.
+            # We check the author's membership because author_role is copied from a free-text CalNet title.
+            if is_author or _is_peer_advisor_in_department(note.author_uid, note.peer_advising_department_id):
+                can_edit_note = _has_peer_advising_role_type('peer_advisor_manager')
         elif is_author and is_peer_advisor(current_user):
             can_edit_note = _has_peer_advising_role_type('peer_advisor')
     return can_edit_note
+
+
+def _is_peer_advisor_in_department(uid, peer_advising_department_id):
+    # Deleted memberships count, so a PAM can still edit notes written by a peer advisor who has since left the department.
+    memo = g.setdefault('peer_advisor_department_ids_by_uid', {}) if has_request_context() else {}
+    if uid not in memo:
+        user_id = AuthorizedUser.get_id_per_uid(uid) if uid else None
+        memberships = PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(user_id, include_deleted=True) if user_id else []
+        memo[uid] = {m['peer_advising_department_id'] for m in memberships if m['role_type'] == 'peer_advisor'}
+    return peer_advising_department_id in memo[uid]
 
 
 def get_advising_notes(sid, exclude_draft_notes=False):
@@ -476,6 +492,12 @@ def note_to_compatible_json(
         'updatedAt': to_iso_format(note.get('updated_at')) if note.get('parent_note_id') else resolve_sis_updated_at(note),
         'updatedBy': note.get('updated_by'),
     }
+    peer_advising_department_id = note.get('peer_advising_department_id')
+    if peer_advising_department_id:
+        api_json['author']['isPeerAdvisorInDepartment'] = _is_peer_advisor_in_department(
+            api_json['author']['uid'],
+            peer_advising_department_id,
+        )
     if tagged_users is not None:
         # Names behind the @<UID> tags in the body. Loch notes pass nothing and get no key. A hidden body hides its names too.
         api_json['taggedUsers'] = {} if omit_note_body else tagged_users

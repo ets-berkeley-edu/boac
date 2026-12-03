@@ -46,6 +46,7 @@ from tests.util import mock_advising_note_s3_bucket, mock_eop_note_attachment, m
 asc_advisor_uid = '6446'
 ce3_advisor_uid = '2525'
 ce3_navcal_peer_advisor_manager_uid = '2525'
+ce3_navcal_peer_advisor_manager_2_uid = '82541132'
 ce3_navcal_peer_advisor_uid = '1133400'
 coe_advisor_uid = '1133399'
 coe_advisor_no_advising_data_uid = '1022796'
@@ -180,6 +181,20 @@ class TestGetNote:
         api_json = _api_note_by_id(client=client, note_id=mock_private_advising_note.id)
         assert 'Private Idaho' in api_json['subject']
         assert 'potato' in api_json['body']
+
+    def test_peer_advising_note_author_flag(self, client, fake_auth, mock_navcal_peer_advising_note_with_comments):
+        """Peer advising notes and comments say whether the author is a peer advisor in the note's department."""
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        api_json = _api_note_by_id(client=client, note_id=mock_navcal_peer_advising_note_with_comments.id)
+        assert api_json['author']['isPeerAdvisorInDepartment'] is True
+        flags_by_author_uid = {c['author']['uid']: c['author'].get('isPeerAdvisorInDepartment') for c in api_json['comments']}
+        # Peer advisors in NAVCAL
+        assert flags_by_author_uid[ce3_navcal_peer_advisor_uid] is True
+        # The NAVCAL manager, and a manager whose comment belongs to another peer department
+        assert flags_by_author_uid[ce3_navcal_peer_advisor_manager_uid] is False
+        assert flags_by_author_uid[coe_advisor_uid] is False
+        # A comment outside peer advising carries no flag.
+        assert flags_by_author_uid[l_s_major_advisor_uid] is None
 
     def test_get_note_by_id(self, client, fake_auth, mock_coe_advising_note):
         """Returns note in JSON compatible with BOA front-end."""
@@ -833,6 +848,34 @@ class TestEditNoteComment:
         assert api_json['sid'] == mock_navcal_peer_advising_note_with_comments.sid
         assert api_json['updatedAt']
         assert api_json['createdAt'] != api_json['updatedAt']
+
+    def test_pam_cannot_edit_other_pam_comment(self, client, fake_auth, mock_navcal_peer_advising_note_with_comments):
+        """Peer Advising Manager cannot edit another Peer Advising Manager's comment, even in the same department."""
+        fake_auth.login(ce3_navcal_peer_advisor_manager_2_uid)
+        comments = Note.get_note_comments_by_parent_ids([mock_navcal_peer_advising_note_with_comments.id])
+        comment = next((c for c in comments if c.author_uid == ce3_navcal_peer_advisor_manager_uid), None)
+        self._api_edit_note_comment(
+            body='An edit to a fellow manager\'s comment',
+            client=client,
+            comment_id=comment.id,
+            parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+            expected_status_code=404,
+        )
+
+    def test_pam_can_edit_peer_advisor_comment(self, client, fake_auth, mock_navcal_peer_advising_note_with_comments):
+        """Any Peer Advising Manager in the department can edit a peer advisor's comment."""
+        fake_auth.login(ce3_navcal_peer_advisor_manager_2_uid)
+        comments = Note.get_note_comments_by_parent_ids([mock_navcal_peer_advising_note_with_comments.id])
+        comment = next((c for c in comments if c.author_uid == ce3_navcal_peer_advisor_uid), None)
+        body = 'Edited comment on a peer advisor\'s comment by a second NAVCAL peer advising manager'
+        api_json = self._api_edit_note_comment(
+            body=body,
+            client=client,
+            comment_id=comment.id,
+            parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+        )
+        assert api_json['body'].strip().replace(' ', '') == body.strip().replace(' ', '')
+        assert api_json['author']['uid'] == ce3_navcal_peer_advisor_uid
 
 
     @classmethod

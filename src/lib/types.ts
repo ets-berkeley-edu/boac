@@ -291,6 +291,7 @@ export type NoteAuthor = {
   id: number,
   departments: HasDeptCode[],
   email: string,
+  isPeerAdvisorInDepartment?: boolean,
   name: string,
   role: string,
   sid: string,

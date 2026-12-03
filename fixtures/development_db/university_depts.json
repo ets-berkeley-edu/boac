@@ -113,6 +113,11 @@
                 "automate_membership": false
             },
             {
+                "uid": "82541132",
+                "role": "advisor",
+                "automate_membership": false
+            },
+            {
                 "uid": "5405613",
                 "role": "advisor",
                 "automate_membership": false

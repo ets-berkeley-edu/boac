@@ -180,6 +180,7 @@ Component-level flags:
 | `188242`, `19735` | QCADV advisor (`19735` has no advising data) |
 | `242881`, `1133397` | QCADVMAJ advisor (automated) |
 | `2525`, `3535` | ZCEEE advisor + peer advisor manager (NAVCAL / EOP); CE3 |
+| `82541132` | ZCEEE advisor + a second NAVCAL peer advisor manager, for tests where one PAM acts on another's work; CE3 |
 | `5405613` | ZCEEE advisor (CE3) |
 | `1563405`, `1133400`, `188444`, `1913062` | peer advisors (EOP, NAVCAL, NAVCAL, Mechanical Engineering) |
 

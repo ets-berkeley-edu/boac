@@ -31,7 +31,7 @@ There is **no API or admin UI** for creating a peer advising department.
 |---|---|---|---|
 | Create a note | Yes, own dept only | No: `peer_advisor_required` rejects managers | `create_peer_advising_note` |
 | List dept notes | Yes | Yes | `GET /api/peer_advising/<dept_id>/notes`; the PA home page uses `GET /api/peer_advisor/<uid>/notes` (self or admin) |
-| Edit a note | Own notes | Any note in their dept | `can_current_user_edit_note()` (`boac/merged/advising_note.py`) |
+| Edit a note or comment | Own notes | Own notes, plus notes and comments by peer advisors in their dept (not another PAM's) | `can_current_user_edit_note()` (`boac/merged/advising_note.py`); checks the author's dept membership, not `author_role`. The frontend counterpart is `canUserEditNote()` (`src/lib/note.ts`), which reads `author.isPeerAdvisorInDepartment` from the note JSON |
 | Delete a note | No (no advising-data access) | Yes, via `DELETE /api/notes/delete/<id>` | `delete_note` (`notes_controller.py`); the UI button is gated by `isPeerAdvisorManager` in `PeerAdvisingNotesTable.vue` |
 | Comment | `POST /api/peer_advising/note/add_comment` (own dept) | `POST /api/note/add_comment` (regular endpoint) | see "Peer advising notes" |
 | Attachments | Add / download / remove | Same | `add_peer_advising_attachments`, `download_peer_advising_note_attachment`, `remove_peer_advising_note_attachment` |
@@ -130,7 +130,7 @@ All routes in `boac/api/peer_advising_reports_controller.py` use `@peer_advisor_
   | Role | UIDs |
   |---|---|
   | Peer advisors | `1133400`, `188444` (NAVCAL); `1563405` (EOP); `1913062` (Mechanical Engineering) |
-  | Peer advisor managers | `2525` (NAVCAL); `3535` (EOP); `1133399` (Mechanical Engineering) |
+  | Peer advisor managers | `2525` and `82541132` (NAVCAL); `3535` (EOP); `1133399` (Mechanical Engineering) |
   | Non-PAM advisors | `5405613` (CE3); `53791` and `188242` (QCADV); `1022796` (no advising data) |
   | Admin | `2040` |
 
