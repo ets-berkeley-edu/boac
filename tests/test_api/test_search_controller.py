@@ -1177,6 +1177,28 @@ class TestSearchHistory:
         ]
 
 
+@pytest.fixture
+def synthetic_note_authors(app):
+    """Add made-up note authors to the loch's author index, named so that alphabetical order and match quality disagree."""
+    from sqlalchemy import create_engine, text
+    authors = [
+        {'advisor_name': 'Amy Rosen', 'advisor_uid': '900000001'},
+        {'advisor_name': 'Maya Ambrose', 'advisor_uid': '900000002'},
+        {'advisor_name': 'Rose Tanaka', 'advisor_uid': '900000003'},
+    ]
+    engine = create_engine(app.config['DATA_LOCH_RDS_URI'])
+    insert_sql = 'INSERT INTO boa_app_rds_data.advising_note_authors_index (advisor_name, advisor_uid) VALUES (:advisor_name, :advisor_uid)'
+    delete_sql = 'DELETE FROM boa_app_rds_data.advising_note_authors_index WHERE advisor_uid = ANY(:uids)'
+    with engine.begin() as conn:
+        conn.execute(text(insert_sql), authors)
+    try:
+        yield authors
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text(delete_sql), {'uids': [a['advisor_uid'] for a in authors]})
+        engine.dispose()
+
+
 class TestFindAdvisorsByName:
     """Advisors by name API."""
 
@@ -1202,6 +1224,18 @@ class TestFindAdvisorsByName:
         assert len(response) == 1
         labels = [s['label'] for s in response]
         assert 'Loramps Glub' in labels
+
+    def test_closer_matches_come_first(self, client, fake_auth, synthetic_note_authors):  # noqa: ARG002
+        """Whole-word matches come before word starts, and word starts before matches inside a word, whatever the alphabet says."""
+        fake_auth.login(coe_advisor_uid)
+        labels = [a['label'] for a in self._api_search_advisors(client, 'rose')]
+        assert labels == ['Rose Tanaka', 'Amy Rosen', 'Maya Ambrose']
+
+    def test_finds_words_that_are_not_next_to_each_other(self, client, fake_auth, synthetic_note_authors):  # noqa: ARG002
+        """A middle initial between the typed words doesn't block the match."""
+        fake_auth.login(coe_advisor_uid)
+        labels = [a['label'] for a in self._api_search_advisors(client, 'tanaka rose')]
+        assert labels == ['Rose Tanaka']
 
     def test_find_note_authors_by_name(self, client, fake_auth,  mock_advising_note):  # noqa: ARG002
         """Finds matches including authors of legacy and non-legacy notes."""

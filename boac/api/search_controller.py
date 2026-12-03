@@ -204,7 +204,16 @@ def find_advisors_by_name():
     appointment_advisors = match_appointment_advisors_by_name(query_fragments, limit=limit)
     advisors_feed = _local_advisors_feed(advisors) + _loch_authors_feed(legacy_note_authors + appointment_advisors)
     advisors_by_uid = {a.get('uid'): a for a in advisors_feed}
-    return tolerant_jsonify(list(advisors_by_uid.values()))
+    # The three sources are each in alphabetical order, so on their own a query for "rose" would list "Amy Rosen" and
+    # "Maya Ambrose" ahead of "Rose Tanaka". Sort the merged list by how closely each name matches, then by name. A loch author
+    # can match on a name that isn't in their label, so a label missing a typed word goes last instead of being dropped.
+    words = util.name_query_words(query)
+
+    def _sort_key(advisor):
+        label = advisor.get('label') or ''
+        rank = util.name_match_rank(label, words)
+        return rank is None, rank or 0, label.casefold()
+    return tolerant_jsonify(sorted(advisors_by_uid.values(), key=_sort_key))
 
 
 def _local_advisors_feed(local_results):

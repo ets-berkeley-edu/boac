@@ -134,8 +134,9 @@ def _count_queries():
         event.remove(db.engine, 'before_cursor_execute', _on_execute)
 
 
-def _candidate_uids(snippet, peer_department_ids=()):
-    return [c['uid'] for c in AuthorizedUser.get_tag_candidates(snippet, peer_department_ids)]
+def _candidate_uids(peer_department_ids=()):
+    # No name words, so every candidate in the pool is returned whatever their name.
+    return [c['uid'] for c in AuthorizedUser.get_tag_candidates([], peer_department_ids)]
 
 
 def _give_deleted_user_advisor_role():
@@ -215,18 +216,18 @@ class TestTagLookups:
         membership.deleted_at = utc_now()
         std_commit()
         assert AuthorizedUser.get_tag_eligibility(['1563405'])['1563405']['peer_department_ids'] == set()
-        assert '1563405' not in _candidate_uids('', [eop_id])
+        assert '1563405' not in _candidate_uids([eop_id])
 
     def test_deleted_user_with_department_role_is_not_a_candidate(self):
         """A soft-deleted user who still holds an advisor role with advising data is left out of the pool."""
         _give_deleted_user_advisor_role()
-        assert '1015674' not in _candidate_uids('')
+        assert '1015674' not in _candidate_uids()
 
     def test_candidate_pool(self):
         """Includes advisors and directors with advising data, plus members of the given peer departments."""
         eop_id = _eop_id()
         with _count_queries() as statements:
-            uids = _candidate_uids('')
+            uids = _candidate_uids()
         assert len(statements) == 1
         assert '1081940' in uids
         assert '5405613' in uids
@@ -236,7 +237,7 @@ class TestTagLookups:
         assert uids == sorted(set(uids))
 
         with _count_queries() as statements:
-            uids = _candidate_uids('', [eop_id])
+            uids = _candidate_uids([eop_id])
         assert len(statements) == 1
         assert '1563405' in uids
         assert '3535' in uids

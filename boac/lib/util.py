@@ -323,6 +323,40 @@ def parse_search_phrases(search_phrase):
     return list({t.group(0) for t in re.finditer(TEXT_SEARCH_PATTERN, search_phrase) if t})
 
 
+# A word in a person's name, or in a name lookup. Hyphens, commas and periods split words, so "Rivera-Cruz, MEd" is three
+# words, while an apostrophe stays inside one, as in "O'Brien".
+_NAME_WORD = re.compile(r"[\w']+")
+
+
+def name_query_words(query):
+    """Split a typed name lookup into words, each of which must appear in a matching name.
+
+    Matching word by word lets "pat smith" find "Pat Q Smith" despite the middle initial, and in either order.
+    """
+    return _NAME_WORD.findall(query or '')
+
+
+def name_match_rank(name, query_words):
+    """Rank how closely a name matches the typed words, lower being closer, or return None if any word is missing.
+
+    Each typed word scores 0 when it equals a word of the name, 1 when it starts one, and 2 when it is only found inside
+    one, and the rank is the total. So a lookup for "rose" lists "Rose Tanaka" before "Amy Rosen".
+    """
+    folded_name = (name or '').casefold()
+    name_words = _NAME_WORD.findall(folded_name)
+    rank = 0
+    for word in (w.casefold() for w in query_words):
+        if word in name_words:
+            continue
+        if any(name_word.startswith(word) for name_word in name_words):
+            rank += 1
+        elif word in folded_name:
+            rank += 2
+        else:
+            return None
+    return rank
+
+
 stemmer = SnowballStemmer('english')
 
 
