@@ -41,9 +41,9 @@ const props = defineProps({
   }
 })
 
-const categoryColor = computed(() => `category-${messageType.value === 'note' && props.message.peerAdvisingDepartmentId ? 'peer-note' : messageType}`)
-const categoryType = computed(() => messageType === 'note' && props.message.peerAdvisingDepartmentId ? 'peer-advising' : messageType)
-const messageType = props.message.type || props.message.objectType
+const categoryColor = computed(() => `category-${messageType.value === 'note' && props.message.peerAdvisingDepartmentId ? 'peer-note' : messageType.value}`)
+const categoryType = computed(() => messageType.value === 'note' && props.message.peerAdvisingDepartmentId ? 'peer-advising' : messageType.value)
+const messageType = computed(() => props.message.type || props.message.objectType)
 </script>
 
 <style>

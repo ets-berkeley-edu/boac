@@ -131,6 +131,7 @@
         <div class="d-flex">
           <div class="column-pill">
             <AcademicTimelineCategory
+              :key="`category-${index}`"
               :label="message.type === 'note' && message.peerAdvisingDepartmentId ? 'Peer Note' : filterTypes[message.type].name"
               :message="message"
             />
