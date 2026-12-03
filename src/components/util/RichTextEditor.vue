@@ -697,7 +697,8 @@ const lookupTaggableUsers = debounce(typedText => {
       const found = `${users.length === 1 ? '1 person' : `${users.length} people`} found`
       alertScreenReader(`${found}. ${describeTagHighlight()}. Use up and down arrows to choose.`)
     } else {
-      showTagMessage(`No one you can tag matches '${typedText}'.`)
+      // Trimmed, since the author may have just typed the space before a name's next word.
+      showTagMessage(`No one you can tag matches '${typedText.trim()}'.`)
     }
   }).catch(() => {
     if (token !== tagLookupToken) {

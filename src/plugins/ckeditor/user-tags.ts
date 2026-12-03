@@ -43,10 +43,15 @@ export interface UserTagCallbacks {
 }
 
 // What opens the dropdown while typing (not the stored-tag rule, which is USER_TAG_PATTERN in src/lib/user-tags.ts):
-// "@" at the start of a line, or after whitespace or opening punctuation, then up to 40 characters. Excluding "@"
+// "@" at the start of a line, or after whitespace or opening punctuation, then up to 40 characters, which must also
+// pass NOT_A_TAG_SPACING below. Excluding "@"
 // from the typed text means a second "@" later in the line always wins, and "foo@bar" (an email) never matches.
 // None of the characters allowed before "@" is a word character, "@" or "/", so a picked tag never starts out glued.
 const USER_TAG_TRIGGER_PATTERN = /(?:^|[\s(["'])@([^@\n]{0,40})$/u
+
+// Spacing that ends a tag in progress. A space right after "@" means the author is writing a plain "@", and two spaces
+// in a row mean they've moved on. Single spaces between words are allowed, so a multi-word name can be typed in full.
+const NOT_A_TAG_SPACING = /^\s|\s\s/u
 
 // A bare "@" the author has just typed, with nothing after it yet.
 const BARE_MARKER_PATTERN = /(?:^|[\s(["'])@$/u
@@ -78,7 +83,7 @@ export function attachUserTagAutocomplete(editor: Editor, callbacks: UserTagCall
       return false
     }
     const typedText = match[1]
-    if (!typedText && !callbacks.allowBareMarker()) {
+    if ((!typedText && !callbacks.allowBareMarker()) || NOT_A_TAG_SPACING.test(typedText)) {
       return false
     }
     // The text ends at the caret, so the "@" sits (1 + typedText.length) offsets before it. If that "@" is part of
