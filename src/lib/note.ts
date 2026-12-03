@@ -5,6 +5,7 @@ import type {
   BoaConfig,
   BoaUser,
   DepartmentMembership,
+  DepartmentMembershipRole,
   EForm,
   Note,
   NoteComment,
@@ -33,18 +34,21 @@ export function addFileDropEventListeners(): void {
 }
 
 export function canUserEditNote(note: Note, user: BoaUser): boolean {
+  const isAuthor: boolean = user.uid === get(note.author, 'uid')
+  const canSeeBody: boolean = !note.isPrivate || user.canAccessPrivateNotes
   let canEdit: boolean = false
-  if (user.uid === get(note.author, 'uid') && (!note.isPrivate || user.canAccessPrivateNotes)) {
-    canEdit = true
+  if (user.canAccessAdvisingData && isAuthor) {
+    canEdit = canSeeBody
   } else if (note.peerAdvisingDepartmentId) {
-    // Within any given Peer Advising Dept, PAMs can edit notes of PAs and PAs can edit their own notes.
-    if (isPeerAdvisorManager(user)) {
-      const memberships: DepartmentMembership[] = getPeerAdvisorDepartmentMemberships(user, 'peer_advisor_manager')
-      canEdit = map(memberships, 'peerAdvisingDepartmentId').includes(note.peerAdvisingDepartmentId)
-    } else if (isPeerAdvisor(user)) {
-      const memberships: DepartmentMembership[] = getPeerAdvisorDepartmentMemberships(user, 'peer_advisor')
-      const hasAuthorizedMembership: boolean = map(memberships, 'peerAdvisingDepartmentId').includes(note.peerAdvisingDepartmentId)
-      canEdit = hasAuthorizedMembership && note.author.uid === user.uid
+    const isMemberWithRole = (role: DepartmentMembershipRole): boolean => {
+      const memberships: DepartmentMembership[] = getPeerAdvisorDepartmentMemberships(user, role)
+      return map(memberships, 'peerAdvisingDepartmentId').includes(note.peerAdvisingDepartmentId)
+    }
+    if (isPeerAdvisorManager(user) && isMemberWithRole('peer_advisor_manager')) {
+      // A PAM can edit their own notes and those of the department's peer advisors, but not another PAM's.
+      canEdit = isAuthor || !!get(note.author, 'isPeerAdvisorInDepartment')
+    } else if (isAuthor && isPeerAdvisor(user)) {
+      canEdit = isMemberWithRole('peer_advisor')
     }
   }
   return canEdit

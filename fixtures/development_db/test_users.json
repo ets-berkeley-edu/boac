@@ -285,6 +285,17 @@
         "lastName": "Columbo"
     },
     {
+        "uid": "82541132",
+        "csid": null,
+        "isAdmin": false,
+        "inDemoMode": false,
+        "canAccessAdvisingData": true,
+        "canAccessCanvasData": true,
+        "deleted": false,
+        "firstName": "Ansel",
+        "lastName": "Manchester"
+    },
+    {
         "uid": "3535",
         "csid": null,
         "isAdmin": false,

@@ -30,6 +30,7 @@ from flask import current_app as app
 from bea.config.bea_test_config import BEATestConfig
 from bea.models.department import Department
 from bea.models.notes_and_appts.note import Note
+from bea.models.notes_and_appts.note_comment import NoteComment
 from bea.models.notes_and_appts.note_template import NoteTemplate
 from bea.models.notes_and_appts.topic import PeerTopics, Topic
 from bea.test_utils import boa_utils, utils
@@ -59,6 +60,10 @@ note_2_by_ls_peer = Note({'advisor': peer_1_in_ls})
 note_3_by_ls_peer = Note({'advisor': peer_1_in_ls})
 student_1_for_ls_peer_note = test_ls.test_students[4]
 student_2_for_ls_peer_note = test_ls.test_students[5]
+# Test comments - one by each peer advisor manager, on a note by an L&S peer advisor
+pam_in_ls_comment = NoteComment()
+pam_in_coe_comment = NoteComment()
+
 student_schedule_tcs = [tc for tc in test_ls.test_cases if tc.course and tc.student == student_1_for_ls_peer_note]
 
 test_ls.attachments.sort(key=lambda a: a.file_size, reverse=True)
@@ -536,6 +541,49 @@ class TestPAMNoteEditOnListView:
         attachments = [note_3_by_ls_peer.attachments[0]]
         self.pam_page.remove_attachments_from_existing_note(note_3_by_ls_peer, attachments)
         self.pam_page.add_attachments_to_existing_note(note_3_by_ls_peer, attachments)
+
+
+@pytest.mark.usefixtures('page_objects')
+class TestPAMCommentEdit:
+    # Each manager comments on the same peer advisor's note, and neither can edit the other's comment.
+
+    def test_ls_pam_adds_comment(self):
+        self.homepage.switch_user(pam_in_ls)
+        self.student_page.load_page(student_1_for_ls_peer_note)
+        self.student_page.show_notes()
+        self.student_page.expand_item(note_2_by_ls_peer)
+        pam_in_ls_comment.body = f'L&S PAM comment {utils.get_test_identifier()}'
+        self.student_page.add_comment(note_2_by_ls_peer, pam_in_ls_comment)
+        comments = boa_utils.get_note_comments(note_2_by_ls_peer)
+        pam_in_ls_comment.comment_id = next(c.comment_id for c in comments if c.body == pam_in_ls_comment.body)
+
+    def test_ls_pam_can_edit_own_comment(self):
+        assert self.student_page.is_present(self.student_page.comment_edit_button_loc(note_2_by_ls_peer, pam_in_ls_comment))
+
+    def test_coe_pam_adds_comment(self):
+        self.homepage.switch_user(pam_in_coe)
+        self.student_page.load_page(student_1_for_ls_peer_note)
+        self.student_page.show_notes()
+        self.student_page.expand_item(note_2_by_ls_peer)
+        pam_in_coe_comment.body = f'CoE PAM comment {utils.get_test_identifier()}'
+        self.student_page.add_comment(note_2_by_ls_peer, pam_in_coe_comment)
+        comments = boa_utils.get_note_comments(note_2_by_ls_peer)
+        pam_in_coe_comment.comment_id = next(c.comment_id for c in comments if c.body == pam_in_coe_comment.body)
+        assert self.student_page.is_present(self.student_page.comment_edit_button_loc(note_2_by_ls_peer, pam_in_coe_comment))
+
+    def test_coe_pam_cannot_edit_ls_pam_comment(self):
+        self.student_page.when_present(self.student_page.comment_body_loc(note_2_by_ls_peer, pam_in_ls_comment),
+                                       utils.get_short_timeout())
+        assert not self.student_page.is_present(self.student_page.comment_edit_button_loc(note_2_by_ls_peer, pam_in_ls_comment))
+
+    def test_ls_pam_cannot_edit_coe_pam_comment(self):
+        self.homepage.switch_user(pam_in_ls)
+        self.student_page.load_page(student_1_for_ls_peer_note)
+        self.student_page.show_notes()
+        self.student_page.expand_item(note_2_by_ls_peer)
+        self.student_page.when_present(self.student_page.comment_body_loc(note_2_by_ls_peer, pam_in_coe_comment),
+                                       utils.get_short_timeout())
+        assert not self.student_page.is_present(self.student_page.comment_edit_button_loc(note_2_by_ls_peer, pam_in_coe_comment))
 
 
 @pytest.mark.usefixtures('page_objects')

@@ -13,7 +13,8 @@
         "users": [
             {"uid": "188444", "role": "peer_advisor"},
             {"uid": "1133400", "role": "peer_advisor"},
-            {"uid": "2525", "role": "peer_advisor_manager"}
+            {"uid": "2525", "role": "peer_advisor_manager"},
+            {"uid": "82541132", "role": "peer_advisor_manager"}
         ]
     },
     {
