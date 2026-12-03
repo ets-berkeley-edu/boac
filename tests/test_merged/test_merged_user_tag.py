@@ -29,7 +29,7 @@ import pytest
 from sqlalchemy import event
 
 from boac import db, std_commit
-from boac.lib.util import utc_now
+from boac.lib.util import name_match_rank, name_query_words, utc_now
 from boac.merged.calnet import get_calnet_user_for_uid
 from boac.merged.user_tag import (
     BATCH_NOTE,
@@ -48,6 +48,7 @@ from boac.merged.user_tag import (
     writer_peer_department_id,
 )
 from boac.models.authorized_user import AuthorizedUser
+from boac.models.json_cache import JsonCache
 from boac.models.peer_advising_department import PeerAdvisingDepartment
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
 from boac.models.university_dept import UniversityDept
@@ -85,6 +86,15 @@ def _name(app, uid):
 
 def _uids(results):
     return [r['uid'] for r in results]
+
+
+def _set_cached_name(app, uid, name):
+    # The search reads names from the cached CalNet feed, so giving a fixture user a synthetic name there lets a test
+    # choose names with a middle initial or a near-miss spelling. The test's rollback undoes it.
+    get_calnet_user_for_uid(app, uid)
+    row = JsonCache.query.filter_by(key=f'calnet_user_for_uid_{uid}').first()
+    row.json = {**row.json, 'name': name}
+    std_commit()
 
 
 @contextmanager
@@ -260,6 +270,33 @@ class TestSearchTaggableUsers:
         assert REGULAR_ADVISOR_UID in _uids(results)
         assert len(statements) == 1
 
+    def test_finds_name_by_words_around_a_middle_initial(self, app):
+        """Typed words match a name in any order and need not be next to each other, so a middle initial doesn't block them."""
+        _set_cached_name(app, REGULAR_ADVISOR_UID, 'Rose M Tanaka')
+        context = TagContext(writer_uid=WRITER_UID)
+        for snippet in ['rose tanaka', 'Tanaka Rose', 'ros tan', 'rose m tanaka']:
+            assert REGULAR_ADVISOR_UID in _uids(search_taggable_users(snippet, context))
+        # Every typed word must still be somewhere in the name.
+        assert REGULAR_ADVISOR_UID not in _uids(search_taggable_users('rose zzzz', context))
+
+    def test_multi_word_search_is_one_query_when_names_are_cached(self, app):
+        """The database narrows the candidates by every typed word, so a warm multi-word search is still one query."""
+        _set_cached_name(app, REGULAR_ADVISOR_UID, 'Rose M Tanaka')
+        context = TagContext(writer_uid=WRITER_UID)
+        search_taggable_users('rose tanaka', context)
+        with _count_queries() as statements:
+            results = search_taggable_users('rose tanaka', context)
+        assert _uids(results) == [REGULAR_ADVISOR_UID]
+        assert len(statements) == 1
+
+    def test_whole_word_matches_come_first(self, app):
+        """A name holding the typed word as a whole word is listed before one where it only starts a longer word."""
+        _set_cached_name(app, REGULAR_ADVISOR_UID, 'Rose M Tanaka')
+        # Alphabetically this name comes first, so only the ranking can put it second.
+        _set_cached_name(app, CE3_ADVISOR_UID, 'Amy Rosen')
+        context = TagContext(writer_uid=WRITER_UID)
+        assert _uids(search_taggable_users('rose', context)) == [REGULAR_ADVISOR_UID, CE3_ADVISOR_UID]
+
     def test_non_matching_names_are_filtered_in_the_database(self):
         """A snippet matching nobody returns an empty list, whichever way the match is decided."""
         context = TagContext(writer_uid=WRITER_UID)
@@ -279,8 +316,10 @@ class TestSearchTaggableUsers:
         assert len(results) <= 8
         for result in results:
             assert set(result.keys()) == {'uid', 'name', 'title', 'deptName'}
-        names = [r['name'] for r in results]
-        assert names == sorted(names, key=str.casefold)
+        # Closer matches come first, then names in alphabetical order.
+        words = name_query_words('a')
+        keys = [(name_match_rank(r['name'], words), r['name'].casefold()) for r in results]
+        assert keys == sorted(keys)
         # Whatever the search suggests must pass the save-time rules.
         for result in results:
             assert find_invalid_tags([result['uid']], context) == []

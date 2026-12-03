@@ -386,15 +386,17 @@ class AuthorizedUser(Base):
         return {row['uid']: _tag_eligibility_from_row(row) for row in rows}
 
     @classmethod
-    def get_tag_candidates(cls, name_snippet, peer_department_ids=()):
-        """Return who may read advising notes, or belongs to a given peer department, and whose name contains the snippet.
+    def get_tag_candidates(cls, name_words, peer_department_ids=()):
+        """Return who may read advising notes, or belongs to a given peer department, and whose name contains every word.
 
         Each item is the user's `get_tag_eligibility` facts plus 'uid' and 'calnet', the cached CalNet feed or None when
-        CalNet has not been asked about that user yet. Users whose cached feed has no matching name are left out.
+        CalNet has not been asked about that user yet. Users whose cached name lacks any of `name_words` are left out, and
+        an empty list leaves no one out.
         """
         # One query, with the cached name filter and the eligibility flags included, because the people search runs on
         # every pause in typing and each query is a network round trip. LEFT JOIN keeps users with no cached feed, so the
-        # caller can fetch theirs. POSITION, unlike LIKE, treats % and _ in the snippet as plain characters.
+        # caller can fetch theirs. The words may appear in any order and anywhere in the name, so a middle initial between
+        # them doesn't block a match. POSITION, unlike LIKE, treats % and _ in a word as plain characters.
         sql = f"""
             SELECT {_tag_eligibility_columns_sql()}, j.json AS calnet
             FROM authorized_users u
@@ -409,10 +411,16 @@ class AuthorizedUser(Base):
                     AND p.peer_advising_department_id = ANY(CAST(:peer_department_ids AS INTEGER[]))
                 )
               )
-              AND (j.id IS NULL OR POSITION(LOWER(:name_snippet) IN LOWER(COALESCE(j.json->>'name', ''))) > 0)
+              AND (
+                j.id IS NULL
+                OR NOT EXISTS (
+                  SELECT 1 FROM UNNEST(CAST(:name_words AS TEXT[])) AS w(word)
+                  WHERE POSITION(LOWER(w.word) IN LOWER(COALESCE(j.json->>'name', ''))) = 0
+                )
+              )
             ORDER BY u.uid
         """
-        params = {'name_snippet': name_snippet, 'peer_department_ids': list(peer_department_ids)}
+        params = {'name_words': list(name_words), 'peer_department_ids': list(peer_department_ids)}
         rows = db.session.execute(text(sql), params).mappings()
         return [{**_tag_eligibility_from_row(row), 'uid': row['uid'], 'calnet': row['calnet']} for row in rows]
 

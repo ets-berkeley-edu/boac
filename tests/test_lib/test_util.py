@@ -205,3 +205,36 @@ class TestUserTagParsing:
         """Removes the given tags and leaves other @digits text alone."""
         assert util.strip_user_tags('<p>Ask @2040 and @3 today</p>', ['2040']) == '<p>Ask  and @3 today</p>'
         assert util.strip_user_tags(None, ['2040']) == ''
+
+
+class TestNameLookupMatching:
+    """Splitting a typed name lookup into words, and ranking how closely a name matches them."""
+
+    def test_query_words(self):
+        """Splits on spaces and punctuation, keeps apostrophes inside a word, and keeps the typed case."""
+        assert util.name_query_words('  Pat   Rivera ') == ['Pat', 'Rivera']
+        assert util.name_query_words('rivera-cruz, MEd') == ['rivera', 'cruz', 'MEd']
+        assert util.name_query_words("o'neill") == ["o'neill"]
+        assert util.name_query_words('') == []
+        assert util.name_query_words(None) == []
+        assert util.name_query_words('%') == []
+
+    def test_words_match_in_any_order_around_a_middle_initial(self):
+        """Every word must appear in the name, but not next to each other or in the typed order."""
+        assert util.name_match_rank('Pat Q Rivera', ['pat', 'rivera']) is not None
+        assert util.name_match_rank('Pat Q Rivera', ['RIVERA', 'pat']) is not None
+        assert util.name_match_rank('Pat Q Rivera', ['pat', 'zebra']) is None
+        assert util.name_match_rank(None, ['pat']) is None
+
+    def test_whole_words_rank_before_word_starts_before_word_middles(self):
+        """A typed word equal to a name word ranks first, then one that starts a name word, then one inside a word."""
+        whole = util.name_match_rank('Rose Tanaka', ['rose'])
+        start = util.name_match_rank('Amy Rosen', ['rose'])
+        middle = util.name_match_rank('Maya Ambrose', ['rose'])
+        assert whole < start < middle
+
+    def test_punctuation_separates_name_words(self):
+        """Each half of a hyphenated name, and a credential after a comma, counts as a whole word."""
+        assert util.name_match_rank('Pat Rivera-Cruz, MEd', ['cruz']) == 0
+        assert util.name_match_rank('Pat Rivera-Cruz, MEd', ['med']) == 0
+        assert util.name_match_rank("Pat O'Neill", ["o'neill"]) == 0

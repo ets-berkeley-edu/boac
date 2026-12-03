@@ -58,19 +58,42 @@ const props = defineProps<{
   position: {top: number, left: number}
 }>()
 
-// Splits a name into before, match and after pieces so the template can bold the typed text. The match is
-// found without regard to case, but each piece keeps the name's original casing.
-const nameParts = (name: string): {text: string, isMatch: boolean}[] => {
-  const start = props.typedText ? name.toLowerCase().indexOf(props.typedText.toLowerCase()) : -1
-  if (start < 0) {
-    return [{text: name, isMatch: false}]
+// The backend matches each typed word separately (`name_query_words` in boac/lib/util.py), so "pat smith" finds
+// "Pat Q Smith". These patterns split words the same way, so each typed word can be bolded where it was found.
+const NAME_WORD = /[\p{L}\p{M}\p{N}_']+/gu
+const NAME_WORD_CHAR = /[\p{L}\p{M}\p{N}_']/u
+
+// Where a typed word sits in the (lowercased) name. An occurrence at the start of a name word is preferred, since that is
+// what the backend's ranking rewards: "dan" in "Jordan Daniels" bolds the start of "Daniels", not the end of "Jordan".
+const findWord = (lowerName: string, word: string): [number, number] | null => {
+  let fallback: [number, number] | null = null
+  for (let start = lowerName.indexOf(word); start >= 0; start = lowerName.indexOf(word, start + 1)) {
+    if (start === 0 || !NAME_WORD_CHAR.test(lowerName[start - 1])) {
+      return [start, start + word.length]
+    }
+    fallback = fallback || [start, start + word.length]
   }
-  const end = start + props.typedText.length
-  return [
-    {text: name.slice(0, start), isMatch: false},
-    {text: name.slice(start, end), isMatch: true},
-    {text: name.slice(end), isMatch: false}
-  ].filter(part => part.text)
+  return fallback
+}
+
+// Splits a name into pieces so the template can bold each typed word. Matches are found without regard to case, but
+// each piece keeps the name's original casing. Overlapping matches merge into one bold piece.
+const nameParts = (name: string): {text: string, isMatch: boolean}[] => {
+  const lowerName = name.toLowerCase()
+  const words = (props.typedText || '').toLowerCase().match(NAME_WORD) || []
+  const ranges = words.map(word => findWord(lowerName, word)).filter(range => range !== null).sort((a, b) => a[0] - b[0])
+  const parts: {text: string, isMatch: boolean}[] = []
+  let position = 0
+  for (const [start, end] of ranges) {
+    if (end <= position) {
+      continue
+    }
+    const from = Math.max(start, position)
+    parts.push({text: name.slice(position, from), isMatch: false}, {text: name.slice(from, end), isMatch: true})
+    position = end
+  }
+  parts.push({text: name.slice(position), isMatch: false})
+  return parts.filter(part => part.text)
 }
 
 // Second line of an option: "title — department", leaving out whichever part is missing (and the dash with it).

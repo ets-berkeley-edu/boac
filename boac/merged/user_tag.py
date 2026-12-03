@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from flask import current_app as app
 
 from boac.api.errors import BadRequestError, UserTagValidationError
-from boac.lib.util import find_user_tag_uids, replace_user_tags
+from boac.lib.util import find_user_tag_uids, name_match_rank, name_query_words, replace_user_tags
 from boac.merged.calnet import get_calnet_users_for_uids
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
@@ -236,19 +236,20 @@ def sync_tags(object_id: int, object_type: str, user_ids: Iterable[int]) -> None
 
 
 def search_taggable_users(snippet: str | None, context: TagContext, limit: int = 8) -> list[dict]:
-    """Return up to `limit` users whose name contains the snippet and who may be tagged as new tags on this note.
+    """Return up to `limit` users whose name contains every word of the snippet and who may be tagged as new tags on this note.
 
-    Results are {uid, name, title, deptName}, sorted by name without regard to case. A blank snippet or a batch note
-    returns an empty list.
+    The words may come in any order and needn't be next to each other in the name. Results are {uid, name, title, deptName},
+    closest matches first (see `name_match_rank`), then by name without regard to case. A snippet with no words, or a batch
+    note, returns an empty list.
     """
-    snippet = (snippet or '').strip()
-    if not snippet or context.is_batch:
+    words = name_query_words(snippet)
+    if not words or context.is_batch:
         return []
     peer_department_ids = [i for i in (context.note_peer_department_id, context.writer_peer_department_id) if i is not None]
     # One BOA query does the work of the old three: it names the candidates, filters them by their cached CalNet name,
     # and brings back their eligibility flags and cached feeds. Each query is a network round trip, and this runs on
     # every pause in typing.
-    candidates = AuthorizedUser.get_tag_candidates(snippet, peer_department_ids)
+    candidates = AuthorizedUser.get_tag_candidates(words, peer_department_ids)
     # Judge each candidate with the same rule function the save uses, so the search can never suggest someone the save would reject.
     taggable = [c for c in candidates if _first_failing_reason(c['uid'], c, context, True) is None]
     feeds = {c['uid']: c['calnet'] for c in taggable if c['calnet']}
@@ -256,23 +257,25 @@ def search_taggable_users(snippet: str | None, context: TagContext, limit: int =
     uncached_uids = [c['uid'] for c in taggable if not c['calnet']]
     if uncached_uids:
         feeds.update(get_calnet_users_for_uids(app, uncached_uids))
-    needle = snippet.casefold()
-    matches = []
+    ranked = []
     for uid, feed in feeds.items():
         name = feed.get('name')
-        # The database narrowed the cached names with LOWER(); this final check uses casefold(), as the save does, and
-        # also judges the names just fetched. A user CalNet cannot name cannot be shown in the autocomplete.
-        if name and needle in name.casefold():
+        # The database narrowed the cached names with LOWER(); this final check uses casefold() and also judges the names
+        # just fetched. A user CalNet cannot name cannot be shown in the autocomplete.
+        rank = name_match_rank(name, words) if name else None
+        if rank is not None:
             departments = feed.get('departments') or []
-            matches.append({
+            match = {
                 'uid': uid,
                 'name': name,
                 'title': feed.get('title'),
                 'deptName': departments[0].get('deptName') if departments else None,
-            })
-    # The UID breaks ties between equal names, so the order, and which match is cut at the limit, never varies.
-    matches.sort(key=lambda m: (m['name'].casefold(), m['uid']))
-    return matches[:limit]
+            }
+            ranked.append((rank, match))
+    # Ranking happens before the cut, so a whole-word match is never pushed out by a crowd of longer names that merely
+    # contain the typed word. The UID breaks ties between equal names, so the order never varies.
+    ranked.sort(key=lambda r: (r[0], r[1]['name'].casefold(), r[1]['uid']))
+    return [match for _, match in ranked[:limit]]
 
 
 def _invalid_tags(uids: list[str], eligibility: dict, context: TagContext, new_uid_set: set[str] | None) -> list[dict]:
