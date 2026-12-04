@@ -26,6 +26,7 @@ ENHANCEMENTS, OR MODIFICATIONS.
 import pytest
 import simplejson as json
 
+from boac import db
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.comment import Comment
 from boac.models.comment_parent import CommentParent
@@ -104,7 +105,12 @@ def _user_id(uid):
 
 
 def _archive(user_tag):
-    UserTag.update_flags(user_tag.id, user_tag.user_id, archived_by_user=True)
+    UserTag.update_flags([user_tag.id], user_tag.user_id, archived_by_user=True)
+
+
+def _tag_ids(groups):
+    # Each list item is one note, appointment or eForm, with the user's tags on it newest first.
+    return [[t['id'] for t in group['userTags']] for group in groups]
 
 
 def _create_note_tags(count, archived=False):
@@ -149,7 +155,7 @@ class TestListUserTags:
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         fake_auth.login(peer_advisor_uid)
         notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [user_tag.id]
+        assert _tag_ids(notifications) == [[user_tag.id]]
         assert notifications[0]['object']['id'] == peer_note.id
         assert notifications[0]['object']['peerAdvisingDepartmentId'] == peer_note.peer_advising_department_id
 
@@ -159,14 +165,14 @@ class TestListUserTags:
         assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_list_user_tags(self, client, fake_auth, note, comment):
-        """Returns the current user's tags on notes and comments, newest first."""
+        """Returns one item per note, appointment or eForm the current user is tagged in, newest first."""
         user_id = _user_id(coe_advisor_uid)
         note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
         comment_tag = UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
         fake_auth.login(coe_advisor_uid)
         notifications = self._api_list_user_tags(client)['notifications']
         # Both tags are created in one transaction and share a created_at, so the id tiebreaker sets the order.
-        assert [n['id'] for n in notifications] == [comment_tag.id, note_tag.id]
+        assert _tag_ids(notifications) == [[comment_tag.id], [note_tag.id]]
         # A tag in an appointment comment carries the appointment, with the tagged comment among its comments.
         assert notifications[0]['object']['id'] == loch_appointment_id
         assert notifications[0]['object']['type'] == 'appointment'
@@ -174,9 +180,8 @@ class TestListUserTags:
         assert tagged_comment['author']['uid'] == l_s_advisor_uid
         assert tagged_comment['author']['name'] == 'Test Author'
         assert tagged_comment['body'] == 'A comment that tags another advisor.'
-        assert notifications[0]['objectId'] == comment.id
-        assert notifications[0]['objectType'] == 'comment'
-        assert notifications[0]['userId'] == user_id
+        assert notifications[0]['userTags'] == [comment_tag.to_api_json()]
+        assert notifications[0]['createdAt'] == comment_tag.to_api_json()['createdAt']
         assert notifications[0]['readByUser'] is False
         assert notifications[0]['archivedByUser'] is False
         assert notifications[1]['object']['id'] == note.id
@@ -186,9 +191,7 @@ class TestListUserTags:
         assert notifications[1]['object']['body'] == 'A note that tags an advisor.'
         assert notifications[1]['object']['comments'] == []
         assert notifications[1]['object']['taggedUsers'] == {}
-        assert notifications[1]['objectId'] == note.id
-        assert notifications[1]['objectType'] == 'note'
-        assert notifications[1]['userId'] == user_id
+        assert notifications[1]['userTags'] == [note_tag.to_api_json()]
         assert notifications[1]['readByUser'] is False
         assert notifications[1]['archivedByUser'] is False
 
@@ -197,8 +200,7 @@ class TestListUserTags:
         UserTag.create(user_id=_user_id(admin_uid), object_id=note.id, object_type='note')
         own_tag = UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
-        notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [own_tag.id]
+        assert _tag_ids(self._api_list_user_tags(client)['notifications']) == [[own_tag.id]]
 
     def test_deleted_user_tags_excluded(self, client, fake_auth, note, comment):
         """Leaves out tags removed from a note or comment."""
@@ -207,18 +209,17 @@ class TestListUserTags:
         comment_tag = UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
         UserTag.delete(user_id=user_id, object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
-        notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [comment_tag.id]
+        assert _tag_ids(self._api_list_user_tags(client)['notifications']) == [[comment_tag.id]]
 
     def test_archived_user_tags_excluded(self, client, fake_auth, note, comment):
-        """Leaves out tags the user has archived."""
+        """Leaves out records whose tags the user has archived."""
         user_id = _user_id(coe_advisor_uid)
         archived_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
         unarchived_tag = UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
         _archive(archived_tag)
         fake_auth.login(coe_advisor_uid)
         notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [unarchived_tag.id]
+        assert _tag_ids(notifications) == [[unarchived_tag.id]]
         assert notifications[0]['archivedByUser'] is False
 
     def test_user_tags_themself(self, client, fake_auth):
@@ -227,16 +228,16 @@ class TestListUserTags:
         user_tag = UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=own_note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
         notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [user_tag.id]
-        assert notifications[0]['objectId'] == own_note.id
+        assert _tag_ids(notifications) == [[user_tag.id]]
+        assert notifications[0]['object']['id'] == own_note.id
 
     def test_user_tagged_by_another_user(self, client, fake_auth, note):
         """Lists the tag for the tagged user, but not for the author who wrote the tag."""
         user_tag = UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
         notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [user_tag.id]
-        assert notifications[0]['userId'] == _user_id(coe_advisor_uid)
+        assert _tag_ids(notifications) == [[user_tag.id]]
+        assert notifications[0]['userTags'][0]['userId'] == _user_id(coe_advisor_uid)
         fake_auth.login(l_s_advisor_uid)
         assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
 
@@ -246,7 +247,7 @@ class TestListUserTags:
         user_tag = UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
         notification = self._api_list_user_tags(client)['notifications'][0]
-        assert notification['id'] == user_tag.id
+        assert _tag_ids([notification]) == [[user_tag.id]]
         assert notification['object']['id'] == note.id
         assert [c['id'] for c in notification['object']['comments']] == [note_comment.id]
 
@@ -257,10 +258,58 @@ class TestListUserTags:
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=second_comment.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
         notification = self._api_list_user_tags(client)['notifications'][0]
-        # objectId still names the tagged comment.
-        assert notification['objectId'] == second_comment.id
+        # The tag's objectId still names the tagged comment.
+        assert notification['userTags'][0]['objectId'] == second_comment.id
         assert notification['object']['id'] == note.id
         assert [c['id'] for c in notification['object']['comments']] == [first_comment.id, second_comment.id]
+
+    def test_note_and_its_comments_are_one_item(self, client, fake_auth, note):
+        """Tags in a note and in its comments come back as one item for the note."""
+        user_id = _user_id(coe_advisor_uid)
+        first_comment = _create_note_comment(note, body='First comment.')
+        second_comment = _create_note_comment(note, body='Second comment.')
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        first_tag = UserTag.create(user_id=user_id, object_id=first_comment.id, object_type='note')
+        second_tag = UserTag.create(user_id=user_id, object_id=second_comment.id, object_type='note')
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_list_user_tags(client)
+        assert _tag_ids(api_json['notifications']) == [[second_tag.id, first_tag.id, note_tag.id]]
+        assert api_json['notifications'][0]['object']['id'] == note.id
+        assert api_json['totalCount'] == 1
+
+    def test_appointment_comments_are_one_item(self, client, fake_auth, comment):
+        """Tags in several comments on one appointment come back as one item for the appointment."""
+        user_id = _user_id(coe_advisor_uid)
+        other_comment = _create_comment(parent_type='appointment', parent_id=loch_appointment_id)
+        first_tag = UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
+        second_tag = UserTag.create(user_id=user_id, object_id=other_comment.id, object_type='comment')
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_list_user_tags(client)
+        assert _tag_ids(api_json['notifications']) == [[second_tag.id, first_tag.id]]
+        assert api_json['notifications'][0]['object']['id'] == loch_appointment_id
+        assert api_json['totalCount'] == 1
+
+    def test_item_read_only_when_every_tag_read(self, client, fake_auth, note):
+        """An item is read only once every tag in it is read."""
+        user_id = _user_id(coe_advisor_uid)
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        UserTag.update_flags([note_tag.id], user_id, read_by_user=True)
+        fake_auth.login(coe_advisor_uid)
+        notification = self._api_list_user_tags(client)['notifications'][0]
+        assert notification['readByUser'] is False
+        assert [t['readByUser'] for t in notification['userTags']] == [False, True]
+
+    def test_new_tag_brings_archived_item_back(self, client, fake_auth, note):
+        """A new tag on an archived note moves the note back from the archive to the list."""
+        user_id = _user_id(coe_advisor_uid)
+        _archive(UserTag.create(user_id=user_id, object_id=note.id, object_type='note'))
+        UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        fake_auth.login(coe_advisor_uid)
+        notifications = self._api_list_user_tags(client)['notifications']
+        assert [n['object']['id'] for n in notifications] == [note.id]
+        assert notifications[0]['archivedByUser'] is False
+        assert TestArchivedUserTags._api_archived_user_tags(client)['archived'] == []
 
     def test_appointment_with_comments(self, client, fake_auth, comment):
         """A tag in an appointment comment carries the appointment, with all of its comments."""
@@ -268,7 +317,7 @@ class TestListUserTags:
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=comment.id, object_type='comment')
         fake_auth.login(coe_advisor_uid)
         notification = self._api_list_user_tags(client)['notifications'][0]
-        assert notification['objectId'] == comment.id
+        assert notification['userTags'][0]['objectId'] == comment.id
         assert notification['object']['id'] == loch_appointment_id
         assert notification['object']['type'] == 'appointment'
         assert {c['id'] for c in notification['object']['comments']} == {comment.id, other_comment.id}
@@ -280,7 +329,7 @@ class TestListUserTags:
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=eform_comment.id, object_type='comment')
         fake_auth.login(coe_advisor_uid)
         notification = self._api_list_user_tags(client)['notifications'][0]
-        assert notification['objectId'] == eform_comment.id
+        assert notification['userTags'][0]['objectId'] == eform_comment.id
         assert notification['object']['id'] == loch_eform_id
         assert notification['object']['type'] == 'eForm'
         assert notification['object']['parentType'] == 'late_drop_eform'
@@ -293,27 +342,27 @@ class TestListUserTags:
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=orphan_comment.id, object_type='comment')
         fake_auth.login(coe_advisor_uid)
         notification = self._api_list_user_tags(client)['notifications'][0]
-        assert notification['objectId'] == orphan_comment.id
+        assert notification['userTags'][0]['objectId'] == orphan_comment.id
         assert notification['object'] is None
 
     def test_default_page_size(self, client, fake_auth):
-        """Returns the first 10 tags by default, with the total across all pages."""
+        """Returns the first 10 items by default, with the total across all pages."""
         tags = _create_note_tags(11)
         fake_auth.login(coe_advisor_uid)
         api_json = self._api_list_user_tags(client)
-        assert [n['id'] for n in api_json['notifications']] == [t.id for t in tags[:10]]
+        assert _tag_ids(api_json['notifications']) == [[t.id] for t in tags[:10]]
         assert api_json['pageSize'] == 10
         assert api_json['totalCount'] == 11
 
     def test_pages(self, client, fake_auth):
-        """Successive pages cover every tag once, in order."""
+        """Successive pages cover every item once, in order."""
         tags = _create_note_tags(5)
         fake_auth.login(coe_advisor_uid)
         pages = [self._api_list_user_tags(client, f'?offset={offset}&limit=2') for offset in (0, 2, 4)]
-        assert [[n['id'] for n in page['notifications']] for page in pages] == [
-            [tags[0].id, tags[1].id],
-            [tags[2].id, tags[3].id],
-            [tags[4].id],
+        assert [_tag_ids(page['notifications']) for page in pages] == [
+            [[tags[0].id], [tags[1].id]],
+            [[tags[2].id], [tags[3].id]],
+            [[tags[4].id]],
         ]
         assert all(page['pageSize'] == 2 for page in pages)
         assert all(page['totalCount'] == 5 for page in pages)
@@ -331,8 +380,7 @@ class TestListUserTags:
         """Admin users can list their own tags."""
         user_tag = UserTag.create(user_id=_user_id(admin_uid), object_id=note.id, object_type='note')
         fake_auth.login(admin_uid)
-        notifications = self._api_list_user_tags(client)['notifications']
-        assert [n['id'] for n in notifications] == [user_tag.id]
+        assert _tag_ids(self._api_list_user_tags(client)['notifications']) == [[user_tag.id]]
 
 
 @pytest.mark.usefixtures('db_session')
@@ -365,8 +413,7 @@ class TestArchivedUserTags:
         _archive(archived_tag)
         _archive(UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note'))
         fake_auth.login(peer_advisor_uid)
-        archived = self._api_archived_user_tags(client)['archived']
-        assert [t['id'] for t in archived] == [archived_tag.id]
+        assert _tag_ids(self._api_archived_user_tags(client)['archived']) == [[archived_tag.id]]
 
     def test_no_archived_user_tags(self, client, fake_auth, note):
         """Returns an empty list when the current user has archived no tags."""
@@ -375,7 +422,7 @@ class TestArchivedUserTags:
         assert self._api_archived_user_tags(client) == {'archived': [], 'pageSize': 10, 'totalCount': 0}
 
     def test_archived_user_tags(self, client, fake_auth, note, comment):
-        """Returns only the current user's archived tags, newest first."""
+        """Returns only the current user's archived items, newest first."""
         user_id = _user_id(coe_advisor_uid)
         own_note = _create_note(author_uid=coe_advisor_uid, author_dept_codes=['COENG'])
         note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
@@ -386,9 +433,9 @@ class TestArchivedUserTags:
         fake_auth.login(coe_advisor_uid)
         archived = self._api_archived_user_tags(client)['archived']
         # All three tags share a created_at within the test transaction, so the id tiebreaker sets the order.
-        assert [t['id'] for t in archived] == [comment_tag.id, note_tag.id]
-        assert unarchived_tag.id not in [t['id'] for t in archived]
-        assert {key: value for key, value in archived[0].items() if key != 'object'} == comment_tag.to_api_json()
+        assert _tag_ids(archived) == [[comment_tag.id], [note_tag.id]]
+        assert unarchived_tag.id not in [t['id'] for group in archived for t in group['userTags']]
+        assert archived[0]['userTags'] == [comment_tag.to_api_json()]
         assert archived[0]['object']['id'] == loch_appointment_id
         assert archived[0]['object']['type'] == 'appointment'
         assert comment.id in [c['id'] for c in archived[0]['object']['comments']]
@@ -402,8 +449,7 @@ class TestArchivedUserTags:
         own_tag = UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         _archive(own_tag)
         fake_auth.login(coe_advisor_uid)
-        archived = self._api_archived_user_tags(client)['archived']
-        assert [t['id'] for t in archived] == [own_tag.id]
+        assert _tag_ids(self._api_archived_user_tags(client)['archived']) == [[own_tag.id]]
 
     def test_deleted_archived_user_tags_excluded(self, client, fake_auth, note, comment):
         """Leaves out an archived tag that was later removed from its note or comment."""
@@ -413,28 +459,36 @@ class TestArchivedUserTags:
         _archive(comment_tag)
         UserTag.delete(user_id=user_id, object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
-        archived = self._api_archived_user_tags(client)['archived']
-        assert [t['id'] for t in archived] == [comment_tag.id]
+        assert _tag_ids(self._api_archived_user_tags(client)['archived']) == [[comment_tag.id]]
 
     def test_archived_and_list_do_not_overlap(self, client, fake_auth, note, comment):
-        """Each tag shows up in exactly one of the list and archived responses."""
+        """Each item shows up in exactly one of the list and archived responses."""
         user_id = _user_id(coe_advisor_uid)
         archived_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
         unarchived_tag = UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
         _archive(archived_tag)
         fake_auth.login(coe_advisor_uid)
-        assert [t['id'] for t in self._api_archived_user_tags(client)['archived']] == [archived_tag.id]
-        notifications = TestListUserTags._api_list_user_tags(client)['notifications']
-        assert [t['id'] for t in notifications] == [unarchived_tag.id]
+        assert _tag_ids(self._api_archived_user_tags(client)['archived']) == [[archived_tag.id]]
+        assert _tag_ids(TestListUserTags._api_list_user_tags(client)['notifications']) == [[unarchived_tag.id]]
+
+    def test_partly_archived_item_stays_in_list(self, client, fake_auth, note):
+        """An item goes to the archive only when all of its tags are archived."""
+        user_id = _user_id(coe_advisor_uid)
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        comment_tag = UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        _archive(note_tag)
+        fake_auth.login(coe_advisor_uid)
+        assert self._api_archived_user_tags(client)['archived'] == []
+        assert _tag_ids(TestListUserTags._api_list_user_tags(client)['notifications']) == [[comment_tag.id, note_tag.id]]
 
     def test_pages(self, client, fake_auth):
-        """Pages through archived tags the same way as the list, and counts only archived tags."""
+        """Pages through archived items the same way as the list, and counts only archived items."""
         archived_tags = _create_note_tags(3, archived=True)
         _create_note_tags(1)
         fake_auth.login(coe_advisor_uid)
         first = self._api_archived_user_tags(client, '?limit=2')
         second = self._api_archived_user_tags(client, '?offset=2&limit=2')
-        assert [t['id'] for t in first['archived'] + second['archived']] == [t.id for t in archived_tags]
+        assert _tag_ids(first['archived'] + second['archived']) == [[t.id] for t in archived_tags]
         assert first['pageSize'] == second['pageSize'] == 2
         assert first['totalCount'] == second['totalCount'] == 3
         assert TestListUserTags._api_list_user_tags(client)['totalCount'] == 1
@@ -451,17 +505,16 @@ class TestArchivedUserTags:
         user_tag = UserTag.create(user_id=_user_id(admin_uid), object_id=note.id, object_type='note')
         _archive(user_tag)
         fake_auth.login(admin_uid)
-        archived = self._api_archived_user_tags(client)['archived']
-        assert [t['id'] for t in archived] == [user_tag.id]
+        assert _tag_ids(self._api_archived_user_tags(client)['archived']) == [[user_tag.id]]
 
 
 @pytest.mark.usefixtures('db_session')
-class TestUpdateUserTag:
+class TestUpdateUserTags:
 
     @classmethod
-    def _api_update_user_tag(cls, client, user_tag_id, params, expected_status_code=200):
+    def _api_update_user_tags(cls, client, params, expected_status_code=200):
         response = client.patch(
-            f'/api/user_tag/{user_tag_id}',
+            '/api/user_tags',
             data=json.dumps(params),
             content_type='application/json',
         )
@@ -475,15 +528,17 @@ class TestUpdateUserTag:
     def test_not_authenticated(self, client, note):
         """Denies anonymous access."""
         user_tag = self._create_tag(coe_advisor_uid, note)
-        self._api_update_user_tag(client, user_tag.id, {'readByUser': True}, expected_status_code=401)
+        self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True}, expected_status_code=401)
 
-    def test_invalid_id(self, client, fake_auth):
-        """Rejects an id that isn't an integer."""
+    def test_invalid_ids(self, client, fake_auth):
+        """Rejects ids that are missing, empty, not a list, or not all integers."""
         fake_auth.login(coe_advisor_uid)
-        self._api_update_user_tag(client, 'foo', {'readByUser': True}, expected_status_code=400)
+        for ids in (None, [], 'foo', [1, 'foo'], [True], 1):
+            params = {'readByUser': True} if ids is None else {'ids': ids, 'readByUser': True}
+            self._api_update_user_tags(client, params, expected_status_code=400)
 
     def test_invalid_body(self, client, fake_auth, note):
-        """Rejects a body that is empty, has a non-boolean readByUser, or has any other field."""
+        """Rejects a body with no flag, a non-boolean flag, or any other field."""
         user_tag = self._create_tag(coe_advisor_uid, note)
         fake_auth.login(coe_advisor_uid)
         for params in (
@@ -494,93 +549,112 @@ class TestUpdateUserTag:
             {'readByUser': True, 'archivedByUser': 'false'},
             {'readByUser': True, 'foo': 1},
         ):
-            self._api_update_user_tag(client, user_tag.id, params, expected_status_code=400)
-        assert UserTag.find_by_id_for_user(user_tag.id, _user_id(coe_advisor_uid)).read_by_user is False
+            self._api_update_user_tags(client, {'ids': [user_tag.id], **params}, expected_status_code=400)
+        assert db.session.get(UserTag, user_tag.id).read_by_user is False
 
     def test_not_found(self, client, fake_auth):
-        """Returns 404 for a tag that doesn't exist."""
+        """Returns 404 when none of the ids is a tag."""
         fake_auth.login(coe_advisor_uid)
-        self._api_update_user_tag(client, 999999999, {'readByUser': True}, expected_status_code=404)
+        self._api_update_user_tags(client, {'ids': [999999999], 'readByUser': True}, expected_status_code=404)
 
     def test_other_users_tag(self, client, fake_auth, note):
         """Returns 404 for another user's tag and leaves it unchanged."""
         user_tag = self._create_tag(admin_uid, note)
         fake_auth.login(coe_advisor_uid)
-        self._api_update_user_tag(client, user_tag.id, {'readByUser': True}, expected_status_code=404)
-        assert UserTag.find_by_id_for_user(user_tag.id, _user_id(admin_uid)).read_by_user is False
+        self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True}, expected_status_code=404)
+        assert db.session.get(UserTag, user_tag.id).read_by_user is False
+
+    def test_skips_other_users_tag(self, client, fake_auth, note):
+        """Updates the user's own tags and leaves another user's tag in the same request unchanged."""
+        own_tag = self._create_tag(coe_advisor_uid, note)
+        other_tag = self._create_tag(admin_uid, note)
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_update_user_tags(client, {'ids': [own_tag.id, other_tag.id], 'archivedByUser': True})
+        assert [t['id'] for t in api_json['userTags']] == [own_tag.id]
+        assert db.session.get(UserTag, other_tag.id).archived_by_user is False
 
     def test_deleted_tag(self, client, fake_auth, note):
         """Returns 404 for a tag removed from its note."""
         user_tag = self._create_tag(coe_advisor_uid, note)
         UserTag.delete(user_id=_user_id(coe_advisor_uid), object_id=note.id, object_type='note')
         fake_auth.login(coe_advisor_uid)
-        self._api_update_user_tag(client, user_tag.id, {'readByUser': True}, expected_status_code=404)
+        self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True}, expected_status_code=404)
 
-    def test_mark_read_and_unread(self, client, fake_auth, note):
-        """Sets readByUser, which the list and the unread count in the profile follow."""
-        user_tag = self._create_tag(coe_advisor_uid, note)
+    def test_mark_item_read_and_unread(self, client, fake_auth, note):
+        """Sets readByUser on every tag of an item, which the list and the unread count in the profile follow."""
+        user_id = _user_id(coe_advisor_uid)
+        tags = [
+            self._create_tag(coe_advisor_uid, note),
+            UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note'),
+        ]
+        ids = [t.id for t in tags]
         fake_auth.login(coe_advisor_uid)
-        api_json = self._api_update_user_tag(client, user_tag.id, {'readByUser': True})
-        assert api_json['id'] == user_tag.id
-        assert api_json['readByUser'] is True
+        api_json = self._api_update_user_tags(client, {'ids': ids, 'readByUser': True})
+        assert sorted(t['id'] for t in api_json['userTags']) == sorted(ids)
+        assert all(t['readByUser'] is True for t in api_json['userTags'])
         assert api_json['myUnreadMessageCount'] == 0
         assert TestListUserTags._api_list_user_tags(client)['notifications'][0]['readByUser'] is True
         assert client.get('/api/profile/my').json['myUnreadMessageCount'] == 0
 
-        api_json = self._api_update_user_tag(client, user_tag.id, {'readByUser': False})
-        assert api_json['readByUser'] is False
+        api_json = self._api_update_user_tags(client, {'ids': ids, 'readByUser': False})
+        assert all(t['readByUser'] is False for t in api_json['userTags'])
+        # Two unread tags on one note count as one unread message.
         assert api_json['myUnreadMessageCount'] == 1
         assert TestListUserTags._api_list_user_tags(client)['notifications'][0]['readByUser'] is False
         assert client.get('/api/profile/my').json['myUnreadMessageCount'] == 1
 
-    def test_unread_count_covers_all_my_tags(self, client, fake_auth, note):
-        """The returned count is all of the user's unread tags, not just this one, and leaves out other users' tags."""
+    def test_unread_count_covers_all_my_items(self, client, fake_auth, note):
+        """The returned count is all of the user's unread items, not just this one, and leaves out other users' tags."""
         user_tag = self._create_tag(coe_advisor_uid, note)
         other_note = _create_note(author_uid=l_s_advisor_uid, author_dept_codes=['QCADV'])
         self._create_tag(coe_advisor_uid, other_note)
         self._create_tag(admin_uid, note)
         fake_auth.login(coe_advisor_uid)
-        assert self._api_update_user_tag(client, user_tag.id, {'readByUser': True})['myUnreadMessageCount'] == 1
-        assert self._api_update_user_tag(client, user_tag.id, {'readByUser': False})['myUnreadMessageCount'] == 2
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})['myUnreadMessageCount'] == 1
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': False})['myUnreadMessageCount'] == 2
 
     def test_archive_and_unarchive(self, client, fake_auth, note):
-        """Moves a tag between the list and the archived list, and keeps archived tags out of the unread count."""
-        user_tag = self._create_tag(coe_advisor_uid, note)
+        """Moves an item between the list and the archived list, and keeps archived items out of the unread count."""
+        user_id = _user_id(coe_advisor_uid)
+        tags = [
+            self._create_tag(coe_advisor_uid, note),
+            UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note'),
+        ]
+        ids = [t.id for t in tags]
         fake_auth.login(coe_advisor_uid)
-        api_json = self._api_update_user_tag(client, user_tag.id, {'archivedByUser': True})
-        assert api_json['archivedByUser'] is True
-        assert api_json['readByUser'] is False
+        api_json = self._api_update_user_tags(client, {'ids': ids, 'archivedByUser': True})
+        assert all(t['archivedByUser'] is True and t['readByUser'] is False for t in api_json['userTags'])
         assert api_json['myUnreadMessageCount'] == 0
         assert TestListUserTags._api_list_user_tags(client)['notifications'] == []
-        assert [t['id'] for t in TestArchivedUserTags._api_archived_user_tags(client)['archived']] == [user_tag.id]
+        assert [n['object']['id'] for n in TestArchivedUserTags._api_archived_user_tags(client)['archived']] == [note.id]
 
-        api_json = self._api_update_user_tag(client, user_tag.id, {'archivedByUser': False})
-        assert api_json['archivedByUser'] is False
+        api_json = self._api_update_user_tags(client, {'ids': ids, 'archivedByUser': False})
+        assert all(t['archivedByUser'] is False for t in api_json['userTags'])
         assert api_json['myUnreadMessageCount'] == 1
-        assert [n['id'] for n in TestListUserTags._api_list_user_tags(client)['notifications']] == [user_tag.id]
+        assert [n['object']['id'] for n in TestListUserTags._api_list_user_tags(client)['notifications']] == [note.id]
         assert TestArchivedUserTags._api_archived_user_tags(client)['archived'] == []
 
     def test_read_and_archive_together(self, client, fake_auth, note):
         """Sets both flags in one request."""
         user_tag = self._create_tag(coe_advisor_uid, note)
         fake_auth.login(coe_advisor_uid)
-        api_json = self._api_update_user_tag(client, user_tag.id, {'archivedByUser': True, 'readByUser': True})
-        assert api_json['archivedByUser'] is True
-        assert api_json['readByUser'] is True
+        [updated] = self._api_update_user_tags(client, {'ids': [user_tag.id], 'archivedByUser': True, 'readByUser': True})['userTags']
+        assert updated['archivedByUser'] is True
+        assert updated['readByUser'] is True
 
     def test_archive_other_users_tag(self, client, fake_auth, note):
         """Returns 404 for another user's tag and leaves it unarchived."""
         user_tag = self._create_tag(admin_uid, note)
         fake_auth.login(coe_advisor_uid)
-        self._api_update_user_tag(client, user_tag.id, {'archivedByUser': True}, expected_status_code=404)
-        assert UserTag.find_by_id_for_user(user_tag.id, _user_id(admin_uid)).archived_by_user is False
+        self._api_update_user_tags(client, {'ids': [user_tag.id], 'archivedByUser': True}, expected_status_code=404)
+        assert db.session.get(UserTag, user_tag.id).archived_by_user is False
 
     def test_mark_read_twice(self, client, fake_auth, note):
         """Marking an already-read tag read again succeeds and changes nothing."""
         user_tag = self._create_tag(coe_advisor_uid, note)
         fake_auth.login(coe_advisor_uid)
-        self._api_update_user_tag(client, user_tag.id, {'readByUser': True})
-        assert self._api_update_user_tag(client, user_tag.id, {'readByUser': True})['readByUser'] is True
+        self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})['userTags'][0]['readByUser'] is True
 
     def test_peer_advisor(self, client, fake_auth):
         """A peer advisor can mark their own tag read and unread."""
@@ -591,21 +665,22 @@ class TestUpdateUserTag:
         )
         user_tag = self._create_tag(peer_advisor_uid, peer_note)
         fake_auth.login(peer_advisor_uid)
-        assert self._api_update_user_tag(client, user_tag.id, {'readByUser': True})['readByUser'] is True
-        assert self._api_update_user_tag(client, user_tag.id, {'readByUser': False})['readByUser'] is False
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})['userTags'][0]['readByUser'] is True
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': False})['userTags'][0]['readByUser'] is False
 
     def test_csrf_token_required(self, app, client, fake_auth, note):
         """PATCH routes are under CSRF protection."""
         user_tag = self._create_tag(coe_advisor_uid, note)
         fake_auth.login(coe_advisor_uid)
+        params = json.dumps({'ids': [user_tag.id], 'readByUser': True})
         with override_config(app, 'WTF_CSRF_ENABLED', True):
-            response = client.patch(f'/api/user_tag/{user_tag.id}', data=json.dumps({'readByUser': True}), content_type='application/json')
+            response = client.patch('/api/user_tags', data=params, content_type='application/json')
             assert response.status_code == 400
             assert response.json['error_class'] == 'CSRFError'
             csrf_token = client.get('/api/config').json['csrfToken']
             response = client.patch(
-                f'/api/user_tag/{user_tag.id}',
-                data=json.dumps({'readByUser': True}),
+                '/api/user_tags',
+                data=params,
                 content_type='application/json',
                 headers={'X-CSRFToken': csrf_token},
             )

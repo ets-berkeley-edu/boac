@@ -49,11 +49,13 @@ class TestUserTag:
 
     app.logger.info(f'Advisor UID {test.advisor.uid}, other advisor UID {other_advisor.uid}, student UID {student.uid}')
 
-    # The other advisor tags the test advisor in two notes and in a comment on a third note.
+    # The other advisor tags the test advisor in two notes, in a comment on a third note, and in a comment on the first
+    # note. The Messages page lists one item per note, so the first note's two tags share an item.
     note_1 = Note({'advisor': other_advisor})
     note_2 = Note({'advisor': other_advisor})
     note_3 = Note({'advisor': other_advisor})
     comment_1 = NoteComment()
+    comment_2 = NoteComment()
 
     # The test advisor tags the other advisor in a comment on an appointment and in a comment on an eForm. Like
     # test_appt_mgmt, use a Calendly or YCBM appointment rather than a legacy SIS one.
@@ -79,10 +81,8 @@ class TestUserTag:
     appt_comment = Comment({'parent': appt, 'parent_type': 'appointment'})
     e_form_comment = Comment({'parent': e_form})
 
-    # The test advisor's tags, newest first, as the Messages page lists them. Set once the tags exist.
+    # The test advisor's tags, newest first. Set once the tags exist.
     tags = []
-    # The other advisor's tags.
-    other_advisor_tags = []
 
     # SETUP
 
@@ -99,7 +99,7 @@ class TestUserTag:
         self.homepage.dev_auth(self.test.advisor)
         assert self.homepage.header_unread_messages_count() == 0
         self.notification_dashboard_page.load_page()
-        assert self.notification_dashboard_page.visible_message_ids() == []
+        assert self.notification_dashboard_page.visible_message_keys() == []
         assert self.notification_dashboard_page.visible_detail_heading() == 'No messages'
         self.notification_dashboard_page.log_out()
 
@@ -128,15 +128,30 @@ class TestUserTag:
         self.comment_1.comment_id = boa_utils.get_note_comments(self.note_3)[0].comment_id
         comment_body_loc = self.student_page.comment_body_loc(self.note_3, self.comment_1)
         assert self.student_page.visible_user_tags(comment_body_loc, self.test.advisor) == [f'@{self.test.advisor.full_name}']
+
+    def test_tag_in_comment_on_tagged_note(self):
+        self.student_page.expand_item(self.note_1)
+        self.comment_2.body = f'User tag comment 2 body {self.test.test_id}'
+        self.student_page.add_comment_with_user_tag(self.note_1, self.comment_2, self.test.advisor)
+        comment = next(c for c in boa_utils.get_note_comments(self.note_1) if c.body.startswith(self.comment_2.body))
+        self.comment_2.comment_id = comment.comment_id
+        comment_body_loc = self.student_page.comment_body_loc(self.note_1, self.comment_2)
+        assert self.student_page.visible_user_tags(comment_body_loc, self.test.advisor) == [f'@{self.test.advisor.full_name}']
         TestUserTag.tags = boa_utils.get_user_tags(self.test.advisor)
         # A note comment is itself a note, so its tag has object type 'note'.
-        assert [t.object_type for t in self.tags] == ['note', 'note', 'note']
-        assert [t.object_id for t in self.tags] == [self.comment_1.comment_id, self.note_2.record_id, self.note_1.record_id]
+        assert [t.object_type for t in self.tags] == ['note', 'note', 'note', 'note']
+        assert [t.object_id for t in self.tags] == [
+            str(self.comment_2.comment_id),
+            str(self.comment_1.comment_id),
+            str(self.note_2.record_id),
+            str(self.note_1.record_id),
+        ]
         self.student_page.log_out()
 
     # INBOX
 
     def test_header_unread_count(self):
+        # Four tags on three notes count as three messages.
         self.homepage.dev_auth(self.test.advisor)
         assert self.homepage.header_unread_messages_count() == 3
 
@@ -145,93 +160,112 @@ class TestUserTag:
         self.notification_dashboard_page.when_present(self.notification_dashboard_page.PAGE_HEADING, utils.get_medium_timeout())
 
     def test_inbox_order(self):
-        assert self.notification_dashboard_page.visible_message_ids() == [t.id for t in self.tags]
-        assert self.notification_dashboard_page.visible_unread_count() == 3
+        # One item per note, ordered by its newest tag: the comment on note 1 is the newest tag of all.
+        page = self.notification_dashboard_page
+        assert page.visible_message_keys() == [page.message_key(n) for n in [self.note_1, self.note_3, self.note_2]]
+        assert page.visible_unread_count() == 3
 
     def test_inbox_message_content(self):
+        # Each item shows its note's subject and text, and the author of the newest note or comment that tags the user.
+        # The other advisor wrote every note and comment here, so the author is the same for all three.
         boa_utils.get_advisor_names(self.other_advisor)
         page = self.notification_dashboard_page
-        tagged_notes = [self.note_1, self.note_2]
-        for tag in self.tags:
-            app.logger.info(f'Checking the message for user tag {tag.id}')
-            expected_subject = page.expected_subject(tag, tagged_notes, {self.comment_1.comment_id: self.note_3})
-            expected_body_start = page.expected_body_start(tag, tagged_notes, [self.comment_1])
-            utils.assert_matching_advisor_name(page.visible_message_author(tag), self.other_advisor)
-            assert self.student.sid in page.visible_message_student(tag)
-            assert page.visible_message_subject(tag) == expected_subject
-            assert page.visible_message_body(tag).startswith(expected_body_start)
+        for note in [self.note_1, self.note_2, self.note_3]:
+            app.logger.info(f'Checking the message for note {note.record_id}')
+            utils.assert_matching_advisor_name(page.visible_message_author(note), self.other_advisor)
+            assert self.student.sid in page.visible_message_student(note)
+            assert page.visible_message_subject(note) == note.subject
+            if note.body:
+                assert page.visible_message_body(note).startswith(note.body)
 
     # READ AND UNREAD
 
     def test_open_message_marks_read(self):
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_1.record_id)
-        self.notification_dashboard_page.click_message(tag)
-        assert self.notification_dashboard_page.visible_detail_heading() == self.note_1.subject
-        self.notification_dashboard_page.wait_for_unread_count(2)
-        assert self.notification_dashboard_page.tag_for_db(self.test.advisor, tag).is_read
+        # Opening a note's item marks every tag on it read: the tag in the note and the tag in its comment.
+        page = self.notification_dashboard_page
+        page.click_message(self.note_1)
+        assert page.visible_detail_heading() == self.note_1.subject
+        page.wait_for_unread_count(2)
+        note_1_tags = page.tags_for_db(self.test.advisor, [self.note_1.record_id, self.comment_2.comment_id])
+        assert len(note_1_tags) == 2
+        assert all(t.is_read for t in note_1_tags)
 
     def test_header_count_follows_reads(self):
         assert self.notification_dashboard_page.header_unread_messages_count() == 2
 
     def test_mark_unread(self):
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_1.record_id)
-        self.notification_dashboard_page.mark_unread(tag)
-        self.notification_dashboard_page.wait_for_unread_count(3)
-        assert not self.notification_dashboard_page.tag_for_db(self.test.advisor, tag).is_read
+        page = self.notification_dashboard_page
+        page.mark_unread(self.note_1)
+        page.wait_for_unread_count(3)
+        assert not any(t.is_read for t in page.tags_for_db(self.test.advisor, [self.note_1.record_id, self.comment_2.comment_id]))
 
     def test_mark_read(self):
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_2.record_id)
-        self.notification_dashboard_page.mark_read(tag)
-        self.notification_dashboard_page.wait_for_unread_count(2)
-        assert self.notification_dashboard_page.tag_for_db(self.test.advisor, tag).is_read
+        page = self.notification_dashboard_page
+        page.mark_read(self.note_2)
+        page.wait_for_unread_count(2)
+        assert all(t.is_read for t in page.tags_for_db(self.test.advisor, [self.note_2.record_id]))
 
     # FILTERS
 
     def test_filter_unread(self):
-        self.notification_dashboard_page.select_filter('Unread')
-        expected = [t.id for t in boa_utils.get_user_tags(self.test.advisor) if not t.is_read]
-        assert self.notification_dashboard_page.visible_message_ids() == expected
+        page = self.notification_dashboard_page
+        page.select_filter('Unread')
+        assert page.visible_message_keys() == [page.message_key(n) for n in [self.note_1, self.note_3]]
 
     def test_filter_read(self):
-        self.notification_dashboard_page.select_filter('Read')
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_2.record_id)
-        assert self.notification_dashboard_page.visible_message_ids() == [tag.id]
+        page = self.notification_dashboard_page
+        page.select_filter('Read')
+        assert page.visible_message_keys() == [page.message_key(self.note_2)]
 
     def test_filter_show_all(self):
-        self.notification_dashboard_page.select_filter('Show All')
-        assert self.notification_dashboard_page.visible_message_ids() == [t.id for t in self.tags]
+        page = self.notification_dashboard_page
+        page.select_filter('Show All')
+        assert page.visible_message_keys() == [page.message_key(n) for n in [self.note_1, self.note_3, self.note_2]]
 
     # ARCHIVE
 
     def test_archive(self):
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_2.record_id)
-        self.notification_dashboard_page.archive(tag)
-        assert tag.id not in self.notification_dashboard_page.visible_message_ids()
-        assert [t.id for t in boa_utils.get_user_tags(self.test.advisor, archived=True)] == [tag.id]
+        page = self.notification_dashboard_page
+        page.archive(self.note_2)
+        assert page.message_key(self.note_2) not in page.visible_message_keys()
+        assert [t.object_id for t in boa_utils.get_user_tags(self.test.advisor, archived=True)] == [str(self.note_2.record_id)]
 
     def test_archive_list(self):
-        self.notification_dashboard_page.click_toggle_archive()
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_2.record_id)
-        assert self.notification_dashboard_page.visible_message_ids() == [tag.id]
-        assert self.notification_dashboard_page.visible_archived_count() == 1
+        page = self.notification_dashboard_page
+        page.click_toggle_archive()
+        assert page.visible_message_keys() == [page.message_key(self.note_2)]
+        assert page.visible_archived_count() == 1
 
     def test_unarchive(self):
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.note_2.record_id)
-        self.notification_dashboard_page.unarchive(tag)
-        assert self.notification_dashboard_page.visible_message_ids() == []
+        page = self.notification_dashboard_page
+        page.unarchive(self.note_2)
+        assert page.visible_message_keys() == []
         assert boa_utils.get_user_tags(self.test.advisor, archived=True) == []
 
     def test_unarchived_back_in_inbox(self):
-        self.notification_dashboard_page.click_toggle_archive()
-        assert self.notification_dashboard_page.visible_message_ids() == [t.id for t in self.tags]
+        page = self.notification_dashboard_page
+        page.click_toggle_archive()
+        assert page.visible_message_keys() == [page.message_key(n) for n in [self.note_1, self.note_3, self.note_2]]
+
+    def test_archive_note_with_two_tags(self):
+        # Archiving an item archives every tag on its note, and unarchiving brings them all back.
+        page = self.notification_dashboard_page
+        note_1_object_ids = [self.note_1.record_id, self.comment_2.comment_id]
+        page.archive(self.note_1)
+        assert len(page.tags_for_db(self.test.advisor, note_1_object_ids, archived=True)) == 2
+        page.click_toggle_archive()
+        page.unarchive(self.note_1)
+        assert page.tags_for_db(self.test.advisor, note_1_object_ids, archived=True) == []
+        page.click_toggle_archive()
+        assert page.visible_message_keys() == [page.message_key(n) for n in [self.note_1, self.note_3, self.note_2]]
 
     # DETAIL
 
     def test_student_link_goes_to_tagged_comment(self):
-        tag = self.notification_dashboard_page.tag_for(self.tags, self.comment_1.comment_id)
-        self.notification_dashboard_page.click_message(tag)
-        assert self.notification_dashboard_page.visible_detail_heading() == self.note_3.subject
-        self.notification_dashboard_page.click_detail_student_link()
+        page = self.notification_dashboard_page
+        page.click_message(self.note_3)
+        assert page.visible_detail_heading() == self.note_3.subject
+        page.click_detail_student_link()
         self.student_page.wait_for_spinner(utils.get_medium_timeout())
         assert f'/student/{self.student.uid}' in self.driver.current_url
         assert self.driver.current_url.endswith(f'#timeline-note-{self.note_3.record_id}_comment-{self.comment_1.comment_id}')
@@ -265,8 +299,7 @@ class TestUserTag:
         self.e_form_comment.parent_type = comment.parent_type
         comment_body_loc = self.student_page.e_form_comment_body_loc(self.e_form, self.e_form_comment)
         assert self.student_page.visible_user_tags(comment_body_loc, self.other_advisor) == [f'@{self.other_advisor.full_name}']
-        TestUserTag.other_advisor_tags = boa_utils.get_user_tags(self.other_advisor)
-        assert [(t.object_type, t.object_id) for t in self.other_advisor_tags] == [
+        assert [(t.object_type, t.object_id) for t in boa_utils.get_user_tags(self.other_advisor)] == [
             ('comment', self.e_form_comment.comment_id),
             ('comment', self.appt_comment.comment_id),
         ]
@@ -275,45 +308,41 @@ class TestUserTag:
     def test_other_advisor_inbox(self):
         self.homepage.dev_auth(self.other_advisor)
         assert self.homepage.header_unread_messages_count() == 2
-        self.notification_dashboard_page.load_page()
-        assert self.notification_dashboard_page.visible_message_ids() == [t.id for t in self.other_advisor_tags]
+        page = self.notification_dashboard_page
+        page.load_page()
+        assert page.visible_message_keys() == [page.message_key(self.e_form), page.message_key(self.appt)]
 
     def test_other_advisor_message_content(self):
         page = self.notification_dashboard_page
-        for tag, comment, student in [
-            (page.tag_for(self.other_advisor_tags, self.appt_comment.comment_id), self.appt_comment, self.appt_student),
-            (page.tag_for(self.other_advisor_tags, self.e_form_comment.comment_id), self.e_form_comment, self.e_form_student),
-        ]:
-            app.logger.info(f'Checking the message for user tag {tag.id}')
-            utils.assert_matching_advisor_name(page.visible_message_author(tag), self.test.advisor)
-            assert student.sid in page.visible_message_student(tag)
-            assert page.visible_message_body(tag).startswith(comment.body)
+        for item, student in [(self.appt, self.appt_student), (self.e_form, self.e_form_student)]:
+            app.logger.info(f'Checking the message for {page.message_key(item)}')
+            # The author is whoever wrote the comment that tags the other advisor, not the appointment's advisor.
+            utils.assert_matching_advisor_name(page.visible_message_author(item), self.test.advisor)
+            assert student.sid in page.visible_message_student(item)
 
     def test_filter_appointments(self):
-        tag = self.notification_dashboard_page.tag_for(self.other_advisor_tags, self.appt_comment.comment_id)
-        self.notification_dashboard_page.select_filter('Appointments')
-        assert self.notification_dashboard_page.visible_message_ids() == [tag.id]
+        page = self.notification_dashboard_page
+        page.select_filter('Appointments')
+        assert page.visible_message_keys() == [page.message_key(self.appt)]
         # Choosing a filter again toggles it off.
-        self.notification_dashboard_page.select_filter('Appointments')
+        page.select_filter('Appointments')
 
     def test_filter_e_forms(self):
-        tag = self.notification_dashboard_page.tag_for(self.other_advisor_tags, self.e_form_comment.comment_id)
-        self.notification_dashboard_page.select_filter('EForms')
-        assert self.notification_dashboard_page.visible_message_ids() == [tag.id]
-        self.notification_dashboard_page.select_filter('Show All')
+        page = self.notification_dashboard_page
+        page.select_filter('EForms')
+        assert page.visible_message_keys() == [page.message_key(self.e_form)]
+        page.select_filter('Show All')
 
     def test_appt_comment_student_link(self):
-        tag = self.notification_dashboard_page.tag_for(self.other_advisor_tags, self.appt_comment.comment_id)
-        self.notification_dashboard_page.click_message(tag)
+        self.notification_dashboard_page.click_message(self.appt)
         self.notification_dashboard_page.click_detail_student_link()
         self.student_page.wait_for_spinner(utils.get_medium_timeout())
         assert f'/student/{self.appt_student.uid}' in self.driver.current_url
         assert self.driver.current_url.endswith(f'#timeline-appointment-{self.appt.record_id}_comment-{self.appt_comment.comment_id}')
 
     def test_e_form_comment_student_link(self):
-        tag = self.notification_dashboard_page.tag_for(self.other_advisor_tags, self.e_form_comment.comment_id)
         self.notification_dashboard_page.load_page()
-        self.notification_dashboard_page.click_message(tag)
+        self.notification_dashboard_page.click_message(self.e_form)
         self.notification_dashboard_page.click_detail_student_link()
         self.student_page.wait_for_spinner(utils.get_medium_timeout())
         assert f'/student/{self.e_form_student.uid}' in self.driver.current_url
@@ -330,7 +359,7 @@ class TestUserTag:
     def test_add_appt_comment(self):
         page = self.notification_dashboard_page
         page.load_page()
-        page.click_message(page.tag_for(self.other_advisor_tags, self.appt_comment.comment_id))
+        page.click_message(self.appt)
         self.messages_appt_comment.body = f'Messages page appointment comment {utils.get_test_identifier()}'
         page.add_appt_comment(self.appt, self.messages_appt_comment)
         matching = [c for c in boa_utils.get_appt_comments(self.appt) if c.body == self.messages_appt_comment.body]
@@ -339,7 +368,7 @@ class TestUserTag:
         time.sleep(1)
         assert page.appt_comment_body_text(self.appt, self.messages_appt_comment) == self.messages_appt_comment.body
         # The new comment tags no one, so the other advisor's messages stay the same.
-        assert page.visible_message_ids() == [t.id for t in self.other_advisor_tags]
+        assert page.visible_message_keys() == [page.message_key(self.e_form), page.message_key(self.appt)]
 
     def test_edit_appt_comment(self):
         page = self.notification_dashboard_page
@@ -357,7 +386,7 @@ class TestUserTag:
 
     def test_add_e_form_comment(self):
         page = self.notification_dashboard_page
-        page.click_message(page.tag_for(self.other_advisor_tags, self.e_form_comment.comment_id))
+        page.click_message(self.e_form)
         self.messages_e_form_comment.body = f'Messages page eForm comment {utils.get_test_identifier()}'
         page.add_e_form_comment(self.e_form, self.messages_e_form_comment)
         matching = [c for c in boa_utils.get_e_form_comments(self.e_form) if c.body == self.messages_e_form_comment.body]
@@ -386,7 +415,7 @@ class TestUserTag:
         page = self.notification_dashboard_page
         self.homepage.dev_auth(self.test.advisor)
         page.load_page()
-        page.click_message(page.tag_for(self.tags, self.note_1.record_id))
+        page.click_message(self.note_1)
         self.messages_note_comment.body = f'Messages page note comment {utils.get_test_identifier()}'
         page.add_comment(self.note_1, self.messages_note_comment)
         matching = [c for c in boa_utils.get_note_comments(self.note_1) if c.body == self.messages_note_comment.body]
@@ -394,8 +423,8 @@ class TestUserTag:
         self.messages_note_comment.comment_id = matching[0].comment_id
         time.sleep(1)
         assert page.comment_body_text(self.note_1, self.messages_note_comment) == self.messages_note_comment.body
-        # A note comment is a note, but an untagged one doesn't become a message.
-        assert page.visible_message_ids() == [t.id for t in self.tags]
+        # A note comment is a note, but an untagged one doesn't add a message or move note 1 from the top.
+        assert page.visible_message_keys() == [page.message_key(n) for n in [self.note_1, self.note_3, self.note_2]]
 
     def test_edit_note_comment(self):
         page = self.notification_dashboard_page

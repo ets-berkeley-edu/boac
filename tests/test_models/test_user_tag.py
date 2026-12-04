@@ -64,6 +64,23 @@ def comment(app):
     )
 
 
+def _create_note_comment(parent_note):
+    return Note.create(
+        author_uid=admin_uid,
+        author_name='Test Author',
+        author_role='Advisor',
+        author_dept_codes=['COENG'],
+        body='A comment on the note.',
+        sid=parent_note.sid,
+        subject=parent_note.subject,
+        parent_note_id=parent_note.id,
+    )
+
+
+def _tag_ids_per_group(groups):
+    return [[t.id for t in group['user_tags']] for group in groups]
+
+
 def _user_id(uid):
     return AuthorizedUser.get_id_per_uid(uid)
 
@@ -119,47 +136,102 @@ class TestUserTag:
     def test_mark_read_and_unread(self, note):
         user_id = _user_id(l_s_advisor_uid)
         user_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
-        assert UserTag.update_flags(user_tag.id, user_id, read_by_user=True).read_by_user is True
+        assert [t.read_by_user for t in UserTag.update_flags([user_tag.id], user_id, read_by_user=True)] == [True]
         assert UserTag.get_unread_count(user_id) == 0
-        assert UserTag.update_flags(user_tag.id, user_id, read_by_user=False).read_by_user is False
+        assert [t.read_by_user for t in UserTag.update_flags([user_tag.id], user_id, read_by_user=False)] == [False]
         assert UserTag.get_unread_count(user_id) == 1
 
     def test_archive_and_unarchive(self, note):
         user_id = _user_id(l_s_advisor_uid)
         user_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
-        archived = UserTag.update_flags(user_tag.id, user_id, archived_by_user=True)
-        # Archiving leaves the read flag alone, but an archived tag drops out of the list and the unread count.
+        [archived] = UserTag.update_flags([user_tag.id], user_id, archived_by_user=True)
+        # Archiving leaves the read flag alone, but an archived group drops out of the inbox and the unread count.
         assert archived.archived_by_user is True
         assert archived.read_by_user is False
-        assert UserTag.get_all_for_user(user_id) == []
-        assert [t.id for t in UserTag.get_all_for_user(user_id, archived=True)] == [user_tag.id]
+        assert UserTag.get_groups_for_user(user_id) == []
+        assert _tag_ids_per_group(UserTag.get_groups_for_user(user_id, archived=True)) == [[user_tag.id]]
         assert UserTag.get_unread_count(user_id) == 0
-        assert UserTag.update_flags(user_tag.id, user_id, archived_by_user=False).archived_by_user is False
+        UserTag.update_flags([user_tag.id], user_id, archived_by_user=False)
         assert UserTag.get_unread_count(user_id) == 1
 
-    def test_update_both_flags(self, note):
+    def test_update_both_flags_on_many_tags(self, note, comment):
         user_id = _user_id(l_s_advisor_uid)
-        user_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
-        updated = UserTag.update_flags(user_tag.id, user_id, read_by_user=True, archived_by_user=True)
-        assert updated.read_by_user is True
-        assert updated.archived_by_user is True
+        tags = [
+            UserTag.create(user_id=user_id, object_id=note.id, object_type='note'),
+            UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment'),
+        ]
+        updated = UserTag.update_flags([t.id for t in tags], user_id, read_by_user=True, archived_by_user=True)
+        assert {t.id for t in updated} == {t.id for t in tags}
+        assert all(t.read_by_user and t.archived_by_user for t in updated)
 
-    def test_mark_read_only_own_tag(self, note):
+    def test_update_flags_only_own_tags(self, note):
         user_id = _user_id(l_s_advisor_uid)
-        user_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
-        assert UserTag.update_flags(user_tag.id, _user_id(admin_uid), read_by_user=True, archived_by_user=True) is None
-        user_tag = UserTag.find_by_id_for_user(user_tag.id, user_id)
-        assert user_tag.read_by_user is False
-        assert user_tag.archived_by_user is False
+        own_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        other_tag = UserTag.create(user_id=_user_id(admin_uid), object_id=note.id, object_type='note')
+        updated = UserTag.update_flags([own_tag.id, other_tag.id], user_id, read_by_user=True, archived_by_user=True)
+        assert [t.id for t in updated] == [own_tag.id]
+        other_tag = db.session.get(UserTag, other_tag.id)
+        assert other_tag.read_by_user is False
+        assert other_tag.archived_by_user is False
 
-    def test_mark_read_deleted_tag(self, note):
+    def test_update_flags_skips_deleted_tag(self, note):
         user_id = _user_id(l_s_advisor_uid)
         user_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
         UserTag.delete(user_id=user_id, object_id=note.id, object_type='note')
-        assert UserTag.update_flags(user_tag.id, user_id, read_by_user=True) is None
-        assert UserTag.update_flags(user_tag.id, user_id, archived_by_user=True) is None
+        assert UserTag.update_flags([user_tag.id], user_id, read_by_user=True) == []
+        assert UserTag.update_flags([user_tag.id], user_id, archived_by_user=True) == []
 
-    def test_get_all_for_user_pages(self, note, comment):
+    def test_group_per_parent(self, note, comment):
+        """Tags in a note and its comments form one group, and tags in an appointment's comments form another."""
+        user_id = _user_id(l_s_advisor_uid)
+        note_comment = _create_note_comment(note)
+        second_comment = Comment.create(
+            comment_parent_id=comment.comment_parent_id,
+            author_uid=admin_uid,
+            author_name='Test Author',
+            author_role='Advisor',
+            author_dept_codes=['COENG'],
+            body='Another comment on the same appointment.',
+        )
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        comment_tag = UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
+        note_comment_tag = UserTag.create(user_id=user_id, object_id=note_comment.id, object_type='note')
+        second_comment_tag = UserTag.create(user_id=user_id, object_id=second_comment.id, object_type='comment')
+        # Ordered by each group's newest tag. Tags made in one transaction share created_at, so ids break the tie.
+        assert _tag_ids_per_group(UserTag.get_groups_for_user(user_id)) == [
+            [second_comment_tag.id, comment_tag.id],
+            [note_comment_tag.id, note_tag.id],
+        ]
+        assert UserTag.count_groups_for_user(user_id) == 2
+        assert UserTag.get_unread_count(user_id) == 2
+
+    def test_group_read_only_when_every_tag_read(self, note):
+        user_id = _user_id(l_s_advisor_uid)
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        UserTag.update_flags([note_tag.id], user_id, read_by_user=True)
+        [group] = UserTag.get_groups_for_user(user_id)
+        assert group['read_by_user'] is False
+        assert UserTag.get_unread_count(user_id) == 1
+        UserTag.update_flags([t.id for t in group['user_tags']], user_id, read_by_user=True)
+        assert UserTag.get_groups_for_user(user_id)[0]['read_by_user'] is True
+        assert UserTag.get_unread_count(user_id) == 0
+
+    def test_new_tag_brings_archived_group_back(self, note):
+        """A group is archived only while every tag in it is, so a new mention puts it back in the inbox."""
+        user_id = _user_id(l_s_advisor_uid)
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        UserTag.update_flags([note_tag.id], user_id, archived_by_user=True)
+        assert UserTag.count_groups_for_user(user_id) == 0
+        assert UserTag.count_groups_for_user(user_id, archived=True) == 1
+        new_tag = UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        [group] = UserTag.get_groups_for_user(user_id)
+        assert [t.id for t in group['user_tags']] == [new_tag.id, note_tag.id]
+        assert group['archived_by_user'] is False
+        assert UserTag.get_groups_for_user(user_id, archived=True) == []
+        assert UserTag.get_unread_count(user_id) == 1
+
+    def test_get_groups_for_user_pages(self, note, comment):
         user_id = _user_id(l_s_advisor_uid)
         other_note = Note.create(
             author_uid=admin_uid,
@@ -175,12 +247,12 @@ class TestUserTag:
             UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment'),
             UserTag.create(user_id=user_id, object_id=other_note.id, object_type='note'),
         ]
-        newest_first = [t.id for t in reversed(tags)]
-        assert [t.id for t in UserTag.get_all_for_user(user_id, limit=2)] == newest_first[:2]
-        assert [t.id for t in UserTag.get_all_for_user(user_id, limit=2, offset=2)] == newest_first[2:]
-        assert UserTag.get_all_for_user(user_id, limit=2, offset=3) == []
-        assert UserTag.count_for_user(user_id) == 3
-        assert UserTag.count_for_user(user_id, archived=True) == 0
+        newest_first = [[t.id] for t in reversed(tags)]
+        assert _tag_ids_per_group(UserTag.get_groups_for_user(user_id, limit=2)) == newest_first[:2]
+        assert _tag_ids_per_group(UserTag.get_groups_for_user(user_id, limit=2, offset=2)) == newest_first[2:]
+        assert UserTag.get_groups_for_user(user_id, limit=2, offset=3) == []
+        assert UserTag.count_groups_for_user(user_id) == 3
+        assert UserTag.count_groups_for_user(user_id, archived=True) == 0
 
     def test_get_unread_count(self, note, comment):
         user_id = _user_id(l_s_advisor_uid)
