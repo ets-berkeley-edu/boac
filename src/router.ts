@@ -101,7 +101,8 @@ const routes:RouteRecordRaw[] = [
     children: [
       {
         path: '/messages',
-        component: Messages
+        component: Messages,
+        name: 'Messages'
       }
     ]
   },
