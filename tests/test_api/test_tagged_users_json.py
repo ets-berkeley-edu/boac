@@ -29,11 +29,12 @@ import zipfile
 
 import pytest
 
+from boac.merged import user_tag
 from boac.merged.calnet import get_calnet_user_for_uid
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.note import Note
 from boac.models.peer_advising_department import PeerAdvisingDepartment
-from tests.util import mock_sis_note_attachment
+from tests.util import mock_sis_note_attachment, refresh_loch_note_search_index
 
 # Fixture UIDs, described in .claude/docs/permissions.md.
 director_uid = '6446'
@@ -227,6 +228,42 @@ class TestNoteTaggedUsers:
         assert response.status_code == 200
         listed = next(n for n in response.json if n['id'] == note.id)
         assert listed['taggedUsers'] == {advisor_uid: {'name': _name(app, advisor_uid)}}
+
+    def test_peer_note_search_has_tagged_users(self, app, client, fake_auth, monkeypatch):
+        """Peer note search results name the people tagged in each note and comment, with one lookup for the page."""
+        # A made-up word no fixture note contains, so the search finds only this note.
+        note = _create_note(
+            eop_peer_advisor_uid,
+            f'<p>Synthetic zephyrine note: ask @{advisor_uid}</p>',
+            author_dept_codes=('ZCEEE',),
+            peer_advising_department_id=_eop_id(),
+        )
+        comment = _create_note(
+            eop_manager_uid,
+            _tag(director_uid),
+            author_dept_codes=('ZCEEE',),
+            parent_note_id=note.id,
+            peer_advising_department_id=_eop_id(),
+        )
+        # Search reads the data loch's index, which the boac DB rollback doesn't touch, so the test removes its note.
+        refresh_loch_note_search_index(app, notes=[note])
+        try:
+            spy = _CallSpy(user_tag.get_calnet_users_for_uids)
+            monkeypatch.setattr(user_tag, 'get_calnet_users_for_uids', spy)
+            fake_auth.login(eop_peer_advisor_uid)
+            response = client.post(
+                '/api/search/peer_advising_notes',
+                content_type='application/json',
+                data=json.dumps({'searchPhrase': 'zephyrine', 'peerAdvisingDepartmentId': _eop_id(), 'notes': True}),
+            )
+            assert response.status_code == 200
+            found = next(n for n in response.json['notes'] if n['id'] == note.id)
+            assert found['taggedUsers'] == {advisor_uid: {'name': _name(app, advisor_uid)}}
+            found_comment = next(c for c in found['comments'] if c['id'] == comment.id)
+            assert found_comment['taggedUsers'] == {director_uid: {'name': _name(app, director_uid)}}
+            assert spy.calls == 1
+        finally:
+            refresh_loch_note_search_index(app, deleted_notes=[note])
 
 
 def _api_comment(client, endpoint, data):
