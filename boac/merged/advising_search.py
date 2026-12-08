@@ -40,6 +40,7 @@ from boac.lib.util import (
     to_iso_format,
 )
 from boac.merged.advising_note import get_note_author_summary
+from boac.merged.user_tag import get_tagged_users_by_body
 from boac.models.note import Note
 
 
@@ -176,11 +177,20 @@ def _parse_peer_advising_note_search_results(notes_and_comments, cutoff, student
     comments_by_note_id = {}
     append_note = notes.append
 
+    # Search results render with the same components as the note lists, which show "@Name" only when taggedUsers names
+    # the UID. One lookup names the tags of every note and comment on the page, instead of one per note.
+    tagged_users_by_note_id = dict(zip(
+        [item.id for item in notes_and_comments],
+        get_tagged_users_by_body([item.body for item in notes_and_comments]),
+        strict=True,
+    ))
+
     def append_comment(comment):
         comment_json = comment.to_api_json()
         comments_by_note_id.setdefault(comment.parent_note_id, []).append({
             **comment_json,
             'author': get_note_author_summary(comment_json),
+            'taggedUsers': tagged_users_by_note_id[comment.id],
         })
     for item in notes_and_comments:
         (append_comment if item.parent_note_id else append_note)(item)
@@ -192,6 +202,7 @@ def _parse_peer_advising_note_search_results(notes_and_comments, cutoff, student
                 **note_json,
                 'author': get_note_author_summary(note_json),
                 'comments': comments_by_note_id.get(note.id, []),
+                'taggedUsers': tagged_users_by_note_id[note.id],
                 'student': {
                     'sid': student['sid'],
                     'uid': student['uid'],
