@@ -53,7 +53,7 @@
       <div v-if="!note.subject && !note.body && note.eForm" class="pt-2">
         <AdvisingEForm :note="note" />
       </div>
-      <div v-if="!note.eForm && note.legacySource" class="font-italic text-medium-emphasis pt-2">
+      <div v-if="!note.eForm && note.legacySource" :id="`note-${note.id}-legacy-source`" class="font-italic text-medium-emphasis pt-2">
         (note imported from {{ note.legacySource }})
       </div>
       <AdvisingNoteTopics
