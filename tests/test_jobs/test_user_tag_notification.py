@@ -164,12 +164,13 @@ class TestSendPendingNotifications:
         assert ses_outbox == []
         assert user_tag.email_notification_sent is False
 
-    def test_skips_a_disabled_recipient(self, note, ses_outbox):
+    def test_notifies_a_disabled_recipient(self, note, ses_outbox):
+        # A disabled (but not deleted) user is still told they were tagged.
         user_tag = _tag(recipient_uid, note)
         recipient = AuthorizedUser.find_by_uid(recipient_uid)
         recipient.disabled_at = user_tag.created_at
-        assert send_pending_user_tag_notifications() == {'sent': 0, 'skipped': 1, 'failed': 0}
-        assert ses_outbox == []
+        assert send_pending_user_tag_notifications() == {'sent': 1, 'skipped': 0, 'failed': 0}
+        assert len(ses_outbox) == 1
 
     def test_skips_a_recipient_without_an_email_address(self, note, ses_outbox):
         user_tag = _tag(recipient_uid, note)

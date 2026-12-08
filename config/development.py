@@ -30,4 +30,7 @@ DEMO_MODE_AVAILABLE = True
 
 INDEX_HTML = 'index.html'
 
+# Run the scheduler loop inside `flask run`. Don't also run `flask run-scheduler`, or each task runs in two loops.
+SCHEDULER_ENABLED = True
+
 VUE_LOCALHOST_BASE_URL = 'http://localhost:8080'

@@ -28,6 +28,7 @@ from flask import request
 
 from boac.api import cache_utils
 from boac.api.decorators import admin_required
+from boac.jobs.user_tag_notification import run_user_tag_notifications
 from boac.lib.http import tolerant_jsonify
 from boac.merged.sis_terms import current_term_id
 from boac.models.job_progress import JobProgress
@@ -66,3 +67,12 @@ def start_continuation_of_interrupted_job():
 def start_refresh():
     response = cache_utils.refresh_request_handler(term())
     return tolerant_jsonify(response, status=500 if 'error' in response else 200)
+
+
+@app.route('/api/admin/user_tag_notifications/send')
+@admin_required
+def send_user_tag_notifications():
+    # Runs the same entry point as the scheduler loop, so a tester need not wait for the next scheduled run. The job
+    # runs on a background thread when background tasks are enabled, so the response does not report the counts.
+    run_user_tag_notifications()
+    return tolerant_jsonify({'started': True})

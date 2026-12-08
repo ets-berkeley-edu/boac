@@ -62,12 +62,12 @@ def register_routes(app):  #noqa: PLR0915
     login_manager.anonymous_user = _user_loader
 
     # Register API routes and error handlers.
+    import boac.api.admin_controller
     import boac.api.admin_reports_controller
     import boac.api.admit_controller
     import boac.api.alerts_controller
     import boac.api.appointments_controller
     import boac.api.auth_controller
-    import boac.api.cachejob_controller
     import boac.api.cohort_controller
     import boac.api.cohort_csv_controller
     import boac.api.cohort_filter_options_controller

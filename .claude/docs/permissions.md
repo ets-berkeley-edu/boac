@@ -159,7 +159,7 @@ Component-level flags:
 
 ## Tests: logging in as a role
 
-- The `fake_auth` fixture (`tests/conftest.py`): `FakeAuth.login(uid)` posts to `/api/auth/dev_auth_login` with `DEVELOPER_AUTH_ENABLED` overridden to True. To test anonymous access, skip `login`. For API keys, use `override_config(app, 'API_KEY', ...)` plus the header (see `tests/test_api/test_cachejob_controller.py`).
+- The `fake_auth` fixture (`tests/conftest.py`): `FakeAuth.login(uid)` posts to `/api/auth/dev_auth_login` with `DEVELOPER_AUTH_ENABLED` overridden to True. To test anonymous access, skip `login`. For API keys, use `override_config(app, 'API_KEY', ...)` plus the header (see `tests/test_api/test_admin_controller.py`).
 - Users come from `fixtures/development_db/test_users.json`. Memberships come from `university_depts.json` and `peer_advising_departments.json`. They're loaded by `boac/models/development_db.py`, which also writes a mock CalNet entry (`calnet_user_for_uid_{uid}`) into `json_cache`. A user needs that CalNet entry to count as active.
 - These fixtures are synthetic. Refer to test users only by UID, never by name.
 - Test files declare module-level constants such as `admin_uid = '2040'` and `coe_advisor_uid = '1133399'`.

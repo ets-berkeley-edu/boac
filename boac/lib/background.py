@@ -41,19 +41,38 @@ def scheduled_methods():
     return [run_user_tag_notifications]
 
 
-def initialize_scheduler_loop(app):
+def _build_scheduler(app):
+    """Return a scheduler holding one pending iteration per scheduled method, or None when there is nothing to run."""
     methods = scheduled_methods()
-    if app.config['BACKGROUND_TASKS'] and methods:
-        app_scheduler = sched.scheduler(time.time, time.sleep)
-        for method in methods:
-            app_scheduler.enter(
-                app.config['BACKGROUND_TASK_LOOP_INTERVAL'],
-                1,
-                execute_scheduled,
-                (method, app_scheduler, app),
-            )
+    if not app.config['BACKGROUND_TASKS'] or not methods:
+        return None
+    app_scheduler = sched.scheduler(time.time, time.sleep)
+    for method in methods:
+        app_scheduler.enter(
+            app.config['BACKGROUND_TASK_LOOP_INTERVAL'],
+            1,
+            execute_scheduled,
+            (method, app_scheduler, app),
+        )
+    return app_scheduler
 
+
+def initialize_scheduler_loop(app):
+    """Start the loop in a daemon thread of this process, if SCHEDULER_ENABLED. Deployed web workers leave it off."""
+    if not app.config['SCHEDULER_ENABLED']:
+        return
+    app_scheduler = _build_scheduler(app)
+    if app_scheduler:
         Thread(target=app_scheduler.run, daemon=True).start()
+
+
+def run_scheduler_loop(app):
+    """Run the loop in the calling thread until the process stops. This is the entry point of the dedicated scheduler process."""
+    app_scheduler = _build_scheduler(app)
+    if app_scheduler:
+        app_scheduler.run()
+    else:
+        app.logger.warning('Nothing to schedule: BACKGROUND_TASKS is off or no methods are registered.')
 
 
 def execute_scheduled(method, scheduler, app):
