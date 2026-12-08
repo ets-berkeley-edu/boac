@@ -83,7 +83,7 @@ export function decodeStudentUriAnchor() {
   let decoded: (object | undefined) = undefined
   const anchor = location.hash
   if (anchor) {
-    const match = anchor.match(/^#timeline-(\w+)-([0-9a-z]+(?:-[0-9a-z]+)*)(?:_comment-)?([\d]+)?/)
+    const match = anchor.match(/^#timeline-(\w+)-([\w-]+?)(?:_comment-(\d+))?$/)
     if (match && match.length > 2) {
       decoded = {
         messageType: match[1].toLowerCase(),
