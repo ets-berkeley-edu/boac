@@ -75,7 +75,7 @@ Related docs (not repeated here):
 | GET | `/api/reports/boa_notes/metadata` | `admin_required` | CSV of every BOA note's metadata plus student name, degrees, cohorts, and curated groups (`get_summary_of_boa_notes`) |
 | GET | `/api/reports/low_assignment_scores?term=` | `admin_required` | Canvas low-score analysis for a term (`low_assignment_scores`). No frontend caller |
 
-Become-user (`POST /api/auth/become_user`) and the cache job (`/api/admin/cachejob/*`) are covered in permissions.md and alerts.md.
+Become-user (`POST /api/auth/become_user`) and the cache job (`/api/admin/cachejob/*`, served by `admin_controller.py` along with `/api/admin/user_tag_notifications/send`) are covered in permissions.md and alerts.md.
 
 ## Session cache after a change
 
@@ -128,7 +128,7 @@ Any new code that changes a user's flags or memberships must call `flush_cached_
 
 ## Tests
 
-`tests/test_api/test_user_controller.py` (profile, CalNet lookups, dept membership CRUD, filters, admins, autocomplete, demo mode, CSV, create/update, and peer role rules), `test_admin_reports_controller.py`, `test_config_controller.py`, and `test_cachejob_controller.py`. Use the module-level UID constants already in those files; don't add real UIDs.
+`tests/test_api/test_user_controller.py` (profile, CalNet lookups, dept membership CRUD, filters, admins, autocomplete, demo mode, CSV, create/update, and peer role rules), `test_admin_reports_controller.py`, `test_config_controller.py`, and `test_admin_controller.py`. Use the module-level UID constants already in those files; don't add real UIDs.
 
 ## Gotchas
 

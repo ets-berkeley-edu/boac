@@ -64,6 +64,10 @@ BACKGROUND_TASK_LOOP_INTERVAL = 300
 # Spawn asynchronous tasks in background threads; disabled in test runs.
 BACKGROUND_TASKS = True
 
+# Start the scheduler loop inside each app process. Off by default because deployed web workers (six per instance) leave
+# scheduling to the single process started by `flask run-scheduler`; development turns it on so `flask run` is enough.
+SCHEDULER_ENABLED = False
+
 # Base directory for the application (one level up from this config file).
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '..'))
 

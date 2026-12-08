@@ -2,7 +2,7 @@
 
 BOA reads most student data live from the data loch, but it keeps some derived data in its own database: generated alerts, automated department memberships, cached CalNet records, cohort counts, and a key/value cache (`json_cache`). A single **refresh job** rebuilds that data. **Terms** decide what the job refreshes and what the UI treats as "current".
 
-Key files: `boac/api/cachejob_controller.py` (endpoints), `boac/api/cache_utils.py` (job steps), `boac/models/job_progress.py` (job status), `boac/models/json_cache.py` (`@stow`), `boac/merged/sis_terms.py` and `boac/lib/berkeley.py` (terms), `src/lib/berkeley-utils.ts` (frontend term helpers), `scripts/refresh_current_term_cache.sh`, `application.py` (CLI).
+Key files: `boac/api/admin_controller.py` (endpoints, shared with the admin user tag notification trigger), `boac/api/cache_utils.py` (job steps), `boac/models/job_progress.py` (job status), `boac/models/json_cache.py` (`@stow`), `boac/merged/sis_terms.py` and `boac/lib/berkeley.py` (terms), `src/lib/berkeley-utils.ts` (frontend term helpers), `scripts/refresh_current_term_cache.sh`, `application.py` (CLI).
 
 Related docs: alert generation is in `.claude/docs/alerts.md`. Cohort count caching is in `.claude/docs/cohorts.md`. Curated group cleanup and alert-count keys are in `.claude/docs/curated-groups.md`. Membership automation and the API key are in `.claude/docs/permissions.md`. General `@stow` rules are in the Caching section of `boac/CLAUDE.md`.
 
@@ -106,7 +106,7 @@ A **term ID** is a 4-character string: century digit (`1` = 19xx, `2` = 20xx), t
 
 ## Tests
 
-- `tests/test_api/test_cachejob_controller.py`: auth on `/api/admin/cachejob`, including API key match, mismatch, and disabled.
+- `tests/test_api/test_admin_controller.py`: auth on `/api/admin/cachejob`, including API key match, mismatch, and disabled.
 - `tests/test_api/test_cache_utils.py`: `TestRefreshAlerts`, `TestRefreshCalnetAttributes`, `TestRefreshCurrentTermIndex`, `TestRefreshDepartmentMemberships`, `test_update_curated_group_lists`, `test_load_filtered_cohort_counts`.
 - `tests/test_merged/test_sis_terms.py` and `tests/test_lib/test_berkeley.py` for term helpers.
 

@@ -72,9 +72,10 @@ Raise the classes in `boac/api/errors.py`. The handlers in `boac/api/error_handl
 
 ## Background tasks
 
-- `boac/lib/background.py` runs a scheduler loop in a daemon thread. `create_app()` starts it, once per process, through `initialize_scheduler_loop`. To add a recurring task, write it in `boac/jobs/` and add a no-argument callable to `scheduled_methods()`. The loop runs each one every `BACKGROUND_TASK_LOOP_INTERVAL` seconds (`config/default.py`, 300 by default) and logs an exception rather than stopping. Its one task today is `run_user_tag_notifications` (see the SES section of `.claude/docs/external-services.md`).
-- Every app process runs its own loop. A task that must not run twice at once should hand its work to `bg_execute(method)`, which takes a Postgres advisory lock and passes the method a separate `db_session`.
-- `BACKGROUND_TASKS` turns all of this off. `config/test.py` sets it to `False`, so tests never start the loop, and `bg_execute` then runs the method in the foreground.
+- `boac/lib/background.py` runs a scheduler loop. To add a recurring task, write it in `boac/jobs/` and add a no-argument callable to `scheduled_methods()`. The loop runs each one every `BACKGROUND_TASK_LOOP_INTERVAL` seconds (`config/default.py`, 300 by default) and logs an exception rather than stopping. Its one task today is `run_user_tag_notifications` (see the SES section of `.claude/docs/external-services.md`).
+- Where the loop runs. Deployed, the `scheduler` process in the `Procfile` runs `flask --app application run-scheduler` (`run_scheduler_loop`), so each instance has one loop. The six gunicorn web workers don't: `SCHEDULER_ENABLED` defaults to `False` in `config/default.py`, and `create_app()` starts a loop thread only when it is true. `config/development.py` sets it to `True`, so `flask run` schedules by itself; don't also run `flask run-scheduler` there.
+- A task that must not run twice at once should hand its work to `bg_execute(method)`, which takes a Postgres advisory lock and passes the method a separate `db_session`. The lock is still needed when the environment has more than one instance.
+- `BACKGROUND_TASKS` turns off both the loop and the background threads. `config/test.py` sets it to `False`, so tests never start the loop, and `bg_execute` then runs the method in the foreground.
 
 ## Logging
 

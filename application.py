@@ -69,6 +69,14 @@ def refresh_external_data():
     cache_utils.refresh_request_handler(current_term_id())
 
 
+@application.cli.command()
+def run_scheduler():
+    """Run the background scheduler loop in this process. Deployed, this is the Procfile's `scheduler` process."""
+    from boac.lib.background import run_scheduler_loop
+    # The flag only governs the loop that create_app() starts inside web workers. Asking for this command is the opt-in.
+    run_scheduler_loop(application)
+
+
 host = application.config['HOST']
 port = application.config['PORT']
 

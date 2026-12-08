@@ -57,18 +57,41 @@ class TestScheduledExecution:
         assert len(scheduler.queue) == 0
 
     def test_loop_does_not_start_without_tasks_or_when_disabled(self, app):
+        enabled = {'BACKGROUND_TASKS': True, 'SCHEDULER_ENABLED': True}
         with mock.patch.object(background, 'Thread') as thread, mock.patch.object(background, 'scheduled_methods', return_value=[mock.Mock()]):
             # Disabled in the test config, even with a task registered.
             background.initialize_scheduler_loop(app)
             thread.assert_not_called()
+            # Background tasks alone are not enough: the process must also be a scheduler.
             with mock.patch.dict(app.config, {'BACKGROUND_TASKS': True}):
+                background.initialize_scheduler_loop(app)
+                thread.assert_not_called()
+            with mock.patch.dict(app.config, enabled):
                 background.initialize_scheduler_loop(app)
                 thread.assert_called_once()
         with mock.patch.object(background, 'Thread') as thread, mock.patch.object(background, 'scheduled_methods', return_value=[]):
             # No tasks registered, so no idle thread.
-            with mock.patch.dict(app.config, {'BACKGROUND_TASKS': True}):
+            with mock.patch.dict(app.config, enabled):
                 background.initialize_scheduler_loop(app)
             thread.assert_not_called()
+
+    def test_scheduler_process_runs_the_loop_regardless_of_scheduler_enabled(self, app):
+        assert app.config['SCHEDULER_ENABLED'] is False
+        with (
+            mock.patch.object(background.sched, 'scheduler') as scheduler_class,
+            mock.patch.object(background, 'scheduled_methods', return_value=[mock.Mock()]),
+        ):
+            with mock.patch.dict(app.config, {'BACKGROUND_TASKS': True}):
+                background.run_scheduler_loop(app)
+            scheduler_class.return_value.run.assert_called_once_with()
+
+    def test_scheduler_process_does_nothing_when_background_tasks_are_disabled(self, app):
+        with (
+            mock.patch.object(background.sched, 'scheduler') as scheduler_class,
+            mock.patch.object(background, 'scheduled_methods', return_value=[mock.Mock()]),
+        ):
+            background.run_scheduler_loop(app)
+            scheduler_class.return_value.run.assert_not_called()
 
     def test_user_tag_notification_job_is_scheduled(self):
         from boac.jobs.user_tag_notification import run_user_tag_notifications

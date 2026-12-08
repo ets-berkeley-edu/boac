@@ -23,6 +23,8 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 ENHANCEMENTS, OR MODIFICATIONS.
 """
 
+from unittest import mock
+
 from tests.util import override_config
 
 advisee_sid = '5000000000'
@@ -67,3 +69,24 @@ class TestCachejobAccess:
             headers = {'app_key': None}
             response = client.get('/api/admin/cachejob', headers=headers)
             assert response.status_code == 401
+
+
+class TestSendUserTagNotifications:
+
+    def test_not_authenticated(self, client):
+        """Require authentication."""
+        assert client.get('/api/admin/user_tag_notifications/send').status_code == 401
+
+    def test_not_an_admin(self, client, fake_auth):
+        """Deny normal users."""
+        fake_auth.login('1081940')
+        assert client.get('/api/admin/user_tag_notifications/send').status_code == 401
+
+    def test_as_an_admin(self, client, fake_auth):
+        """Run the job and return success."""
+        fake_auth.login('2040')
+        with mock.patch('boac.api.admin_controller.run_user_tag_notifications') as job:
+            response = client.get('/api/admin/user_tag_notifications/send')
+        assert response.status_code == 200
+        assert response.json == {'started': True}
+        job.assert_called_once()

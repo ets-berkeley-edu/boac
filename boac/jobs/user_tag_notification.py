@@ -113,8 +113,8 @@ def compose_notification(recipient_first_name, author_name, author_role, author_
 def _compose_message(user_tag):
     """Return the arguments for ses.send_email, or None when this tag should not be announced by email."""
     recipient = AuthorizedUser.find_by_id(user_tag.user_id)
-    # A deleted or disabled user can't use BOA, so there is nothing to point them to.
-    if not recipient or recipient.disabled_at:
+    # A deleted user can't use BOA, so there is nothing to point them to.
+    if not recipient:
         return None
     author = _find_object(user_tag)
     if not author:

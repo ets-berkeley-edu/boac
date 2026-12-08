@@ -55,6 +55,7 @@ Nothing in the repo runs database migrations. `pre_deploy_*` and `post_deploy_*`
 | Apache on the instance | `ProxyServer: apache`. `ssl.conf` listens on 443 with the self-signed cert and key, proxies `/` to `http://localhost:8000/`, and has a rewrite rule sending requests whose `X-Forwarded-Proto` isn't `https` to `https://` |
 | Static files | EB serves `/assets` from `dist/static/assets` and `/favicon.ico` from `dist/static/favicon.ico` without hitting Flask |
 | gunicorn (`Procfile`) | `gunicorn --bind 127.0.0.1:8000 --workers=6 --threads=5 --keep-alive=30 application` |
+| Scheduler (`Procfile`) | `flask --app application run-scheduler`: one background scheduler loop per instance (see Background tasks in `boac/CLAUDE.md`). EB logs its output to `/var/log/scheduler.log`; the app log is still `boa.log` |
 | Flask | `application.py` builds `application = create_app()` (`boac/factory.py`). Every non-API path returns `INDEX_HTML` (`dist/static/index.html`), which `register_routes` reads once at startup (`boac/routes.py`) |
 
 The `_mod_wsgi` branches in `application.py` (copying the shell environment into `os.environ`) don't run under gunicorn.
