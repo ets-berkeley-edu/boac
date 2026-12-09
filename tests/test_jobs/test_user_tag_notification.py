@@ -88,7 +88,7 @@ class TestComposeNotification:
         assert message['subject'] == 'New BOA message from Pat Author.'
         assert message['text_body'] == (
             'Hello, Ada.\n\n'
-            'Pat Author (Advisor, College of Engineering) has tagged you in a Berkeley Online Advising (BOA) note. '
+            'Pat Author (Advisor, College of Engineering) has mentioned you in a Berkeley Online Advising (BOA) note. '
             'To read the note, visit https://boa.berkeley.edu for details.\n\n'
             'This message was sent by BOA. Problem? Question? Suggestion? Email boahelp@berkeley.edu.\n'
         )
@@ -111,7 +111,7 @@ class TestComposeNotification:
 
     def test_no_departments(self):
         text = compose_notification('Ada', 'Pat Author', 'Advisor', [])['text_body']
-        assert 'Pat Author (Advisor) has tagged you' in text
+        assert 'Pat Author (Advisor) has mentioned you' in text
 
     def test_missing_first_name(self):
         assert compose_notification(None, 'Pat Author', 'Advisor', [])['text_body'].startswith('Hello.\n')
@@ -319,5 +319,5 @@ class TestCommentTagNotification:
         )
         UserTag.create(user_id=AuthorizedUser.get_id_per_uid(recipient_uid), object_id=comment.id, object_type='comment')
         assert send_pending_user_tag_notifications()['sent'] == 1
-        assert 'tagged you in a Berkeley Online Advising (BOA) note. To read the note, visit' in str(ses_outbox[0].body)
+        assert 'mentioned you in a Berkeley Online Advising (BOA) note. To read the note, visit' in str(ses_outbox[0].body)
         assert 'comment' not in str(ses_outbox[0].body)
