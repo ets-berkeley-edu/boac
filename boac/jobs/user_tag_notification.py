@@ -87,18 +87,18 @@ def compose_notification(recipient_first_name, author_name, author_role, author_
     greeting = f'Hello, {_single_line(recipient_first_name)}.' if recipient_first_name else 'Hello.'
     boa_url = app.config['BOA_URL']
     support_email = app.config['BOAC_SUPPORT_EMAIL']
-    tagged_you = 'has tagged you in a Berkeley Online Advising (BOA) note. To read the note, visit'
+    mentioned_you = 'has mentioned you in a Berkeley Online Advising (BOA) note. To read the note, visit'
     footer = 'This message was sent by BOA. Problem? Question? Suggestion? Email'
     text_body = (
         f'{greeting}\n\n'
-        f'{author_with_description} {tagged_you} {boa_url} for details.\n\n'
+        f'{author_with_description} {mentioned_you} {boa_url} for details.\n\n'
         f'{footer} {support_email}.\n'
     )
     # Names come from the people who wrote the note, so they are escaped before they go into HTML.
     html_body = (
         '<html><body>'
         f'<p>{escape(greeting)}</p>'
-        f'<p>{escape(author_with_description)} {tagged_you} <a href="{escape(boa_url)}">{escape(boa_url)}</a> for details.</p>'
+        f'<p>{escape(author_with_description)} {mentioned_you} <a href="{escape(boa_url)}">{escape(boa_url)}</a> for details.</p>'
         '<p style="color: #666666; font-size: 12px; font-style: italic;">'
         f'{footer} <a href="mailto:{escape(support_email)}" style="color: #666666;">{escape(support_email)}</a>.</p>'
         '</body></html>'
