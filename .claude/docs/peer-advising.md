@@ -61,6 +61,7 @@ There is **no API or admin UI** for creating a peer advising department.
 
 - **UI path:** `PeerAdvisorManager.vue`, "Account Management" tab → `PeerAdvisingAccountMgmt.vue` → `PeerAdvisingAddStudent.vue`.
 - **Lookup is a *student* search:** `findStudentsByNameSidOrEmail` → `POST /api/students/find_by_name_sid_or_email`. Active peer advisors are filtered out by `csid`. If the selected student matches a deleted peer advisor, the button changes to "Restore".
+- **UI wording:** the manager dashboard says "Disable" (not "Delete") for removing a peer advisor, "Show disabled" / "Hide disabled" for the toggle, and "Disabled Peer Advisors" in the reports, because the account is archived and can be restored. Code, ids, and the API still say "delete".
 - **Create:** `POST /api/peer_advising/create_peer_advisor` (`@peer_advisor_manager_in_department`, department taken from the POST body).
   - Refuses (403) an existing account that is an admin, is blocked, holds a degree progress permission or a university department membership, or has a peer advising membership other than `peer_advisor` in this department (`_is_protected_account`, `_has_peer_advising_membership_outside`). New UIDs and already-enrolled peer advisors of this department pass.
   - Calls `AuthorizedUser.create_or_restore(uid, can_access_advising_data=False, can_access_canvas_data=False, degree_progress_permission=None)`, then `create_or_update_membership(role_type='peer_advisor')`, then flushes the user's cached session.
