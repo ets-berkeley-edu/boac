@@ -65,7 +65,7 @@ In `test` and `demo` (`BOAC_ENV`), a loch function decorated with `@fixture('loc
 - **Downloads** go through `stream_object()`, which opens the object with `smart_open` and returns a file-like stream. On any error it logs (with a clearer message for `NoSuchKey` / `AccessDenied`) and returns `None`. Legacy and EOP downloads check the loch first, so a missing row returns `None` without touching S3.
 - **Photos** are presigned `get_object` URLs (`get_signed_urls()`), valid for `PHOTO_SIGNED_URL_EXPIRES_IN_SECONDS` (default 15 minutes). Signing doesn't check that the object exists, so a missing photo fails in the browser, not in BOA.
 
-**Tests.** `fake_aws` starts moto's `mock_aws()` for the whole session, which also fakes STS. Buckets are created by `tests/util.py` helpers: `mock_advising_note_s3_bucket()` for uploads, and `mock_sis_note_attachment()`, `mock_legacy_appointment_attachment()`, and `mock_eop_note_attachment()`, which also put a known object. Since moto 5 the backend is shared, so `_ensure_bucket()` keeps them idempotent.
+**Tests.** `fake_aws` starts moto's `mock_aws()` for the whole session, which also fakes STS. It assumes the role once and patches `_get_client()` in `s3.py`, `sqs.py` and `ses.py` to return one cached client per service, so tests skip the per-call STS round trip. Buckets are created by `tests/util.py` helpers: `mock_advising_note_s3_bucket()` for uploads, and `mock_sis_note_attachment()`, `mock_legacy_appointment_attachment()`, and `mock_eop_note_attachment()`, which also put a known object. Since moto 5 the backend is shared, so `_ensure_bucket()` keeps them idempotent.
 
 ## SQS (`boac/externals/sqs.py`)
 
@@ -114,5 +114,5 @@ The only sender is the user tag notification job, `run_user_tag_notifications()`
 - **`skip_expired_users` isn't in the stow key.** The first caller decides whether expired people are included in `calnet_user_for_uid_{uid}`.
 - **New loch schema settings need `loch.sql`.** Tests don't override `DATA_LOCH_*_SCHEMA`, so the fixture must create the schema under the default name.
 - **Moto persists across tests.** Buckets and objects from earlier tests are still there.
-- **CAS tests.** `test_cas_callback_with_invalid_ticket` pauses moto (`pause_mock_sts()`) and calls the unpatched `verify_ticket` against `CAS_SERVER`. Other CAS tests patch `verify_ticket`.
+- **CAS tests.** `test_cas_callback_with_invalid_ticket` pauses moto (`pause_mock_sts()`) and calls the unpatched `verify_ticket` against `CAS_SERVER`. Other CAS tests patch `verify_ticket`. `pause_mock_sts()` stops and restarts moto without clearing its data, so the `fake_aws` queue and buckets survive the pause.
 - **Never copy real data into fixtures.** CalNet, CSV, and loch fixtures must stay synthetic (`tests/CLAUDE.md`).
