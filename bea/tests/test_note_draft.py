@@ -638,7 +638,7 @@ class TestNoteDraft:
     def test_edit_draft_saves_draft_state(self):
         self.student_page.load_page(self.student)
         self.student_page.show_notes()
-        utils.assert_existence(self.student_page.collapsed_note_is_draft(self.note_5))
+        utils.assert_existence(self.student_page.note_is_draft(self.note_5))
 
     def test_edit_draft_saves_subject(self):
         utils.assert_equivalence(self.student_page.collapsed_note_subject(self.note_5), self.note_5.subject)
@@ -692,7 +692,7 @@ class TestNoteDraft:
         self.student_page.show_notes()
 
     def test_edit_batch_draft_saved_as_draft(self):
-        assert self.student_page.collapsed_note_is_draft(self.note_4)
+        assert self.student_page.note_is_draft(self.note_4)
 
     def test_edit_batch_draft_subject(self):
         utils.assert_equivalence(self.student_page.collapsed_note_subject(self.note_4), self.note_4.subject)
@@ -720,7 +720,7 @@ class TestNoteDraft:
 
     def test_draft_to_note_conversion_on_student_page(self):
         self.student_page.click_edit_note_button(self.note_4)
-        self.student_page.click_save_note_edit()
+        self.student_page.save_note_edit(self.note_4)
         self.note_4.is_draft = False
         self.student_page.load_page(self.student)
         self.student_page.show_notes()
