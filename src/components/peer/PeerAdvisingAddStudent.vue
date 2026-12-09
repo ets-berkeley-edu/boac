@@ -45,7 +45,7 @@
     <v-expand-transition>
       <div aria-live="polite">
         <div v-if="isDeletedPeerAdvisor" class="ma-3 text-warning">
-          <v-icon color="warning" :icon="mdiAlert" /> This student is a deleted Peer Advisor. Click 'Restore' to make them active again.
+          <v-icon color="warning" :icon="mdiAlert" /> This student is a disabled Peer Advisor. Click 'Restore' to make them active again.
         </div>
       </div>
     </v-expand-transition>

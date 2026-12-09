@@ -84,7 +84,7 @@
                   :is-deleted-section="true"
                   :peer-advisors="partitionPeerAdvisors(month.peerAdvisors).deleted"
                   :peer-advising-department="peerAdvisingDepartment"
-                  section-label="Deleted Peer Advisors"
+                  section-label="Disabled Peer Advisors"
                   :sort-options="getSortOptions(`${monthTableKey(month, year.label)}-deleted`)"
                   :timeframe="month"
                   @sort-name="onSortName(`${monthTableKey(month, year.label)}-deleted`)"

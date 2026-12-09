@@ -38,7 +38,7 @@
         :is-deleted-section="true"
         :peer-advisors="partitionedPeerAdvisors.deleted"
         :peer-advising-department="notesReport.peerAdvisingDepartment"
-        section-label="Deleted Peer Advisors"
+        section-label="Disabled Peer Advisors"
         :sort-options="deletedSortOptions"
         :timeframe="notesReport.currentMonth"
         @sort-name="onSortDeletedName"

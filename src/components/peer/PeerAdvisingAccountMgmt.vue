@@ -18,7 +18,7 @@
         density="compact"
         :disabled="isBusy || isRefreshing"
         hide-details
-        :label="`${showDeletedPeerAdvisors ? 'Hide' : 'Show'} deleted`"
+        :label="`${showDeletedPeerAdvisors ? 'Hide' : 'Show'} disabled`"
         role="switch"
       />
       <span aria-live="polite" class="sr-only">Showing {{ showDeletedPeerAdvisors ? 'all students' : 'active students' }}</span>
@@ -92,15 +92,16 @@
           </div>
         </template>
         <template #item.actions="{item}">
+          <!-- Managers see "Disable" rather than "Delete" because the account is archived (soft-deleted) and can be restored. The element ids keep "delete" because BEA tests look them up. -->
           <v-btn
             v-if="!item.deletedAt"
             :id="`delete-peer-advisor-${item.uid}`"
-            :aria-label="`Remove ${item.name}'s 'Peer Advisor' role`"
+            :aria-label="`Disable ${item.name} as a Peer Advisor`"
             :class="{'bg-transparent text-primary': !isBusy}"
             class="peer-advisor-btn d-flex py-1 px-2 mb-1"
             :disabled="isBusy || isRefreshing"
             size="md"
-            text="Delete"
+            text="Disable"
             variant="flat"
             @click="() => onClickDelete(item)"
           />
@@ -120,10 +121,10 @@
       </v-data-table>
       <AreYouSureModal
         v-model="isDeleteModalOpen"
-        :button-label-confirm="isDeleting ? 'Deleting' : 'Delete'"
+        :button-label-confirm="isDeleting ? 'Disabling' : 'Disable'"
         :function-cancel="cancel"
         :function-confirm="onConfirmDelete"
-        :modal-header="`Remove ${get(selectedPeerAdvisor, 'name')}'s Peer Advisor role?`"
+        :modal-header="`Disable ${get(selectedPeerAdvisor, 'name')} as a Peer Advisor?`"
         modal-header-class="font-size-18 font-weight-medium"
       />
     </div>
@@ -195,11 +196,11 @@ const onConfirmDelete = () => {
     const peerAdvisor = selectedPeerAdvisor.value
     const indexOf = props.peerAdvisors.findIndex(u => u.id === peerAdvisor.id)
     isBusy.value = isDeleting.value = true
-    alertScreenReader(`Removing ${peerAdvisor.name}'s 'Peer Advisor' role`)
+    alertScreenReader(`Disabling ${peerAdvisor.name} as a Peer Advisor`)
     deletePeerAdvisor(props.peerAdvisingDepartment.id, peerAdvisor.id).then(() => {
       props.refresh().then(() => {
         isBusy.value = isDeleting.value = isDeleteModalOpen.value = false
-        alertScreenReader(`${peerAdvisor.name}'s 'Peer Advisor' role has been removed.`)
+        alertScreenReader(`${peerAdvisor.name} has been disabled as a Peer Advisor.`)
         if (showDeletedPeerAdvisors.value) {
           putFocusNextTick(`restore-peer-advisor-${peerAdvisor.uid}`)
         } else {
