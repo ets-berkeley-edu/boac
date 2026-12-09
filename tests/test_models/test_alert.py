@@ -23,13 +23,23 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 ENHANCEMENTS, OR MODIFICATIONS.
 """
 
-from time import sleep
+from datetime import timedelta
 
 import pytest
 from dateutil import parser
 
 from boac.models.alert import Alert
 from tests.util import override_config
+
+
+def backdate_alerts(*criteria, created=True, deleted=False):
+    a_minute = timedelta(minutes=1)
+    values = {Alert.updated_at: Alert.updated_at - a_minute}
+    if created:
+        values[Alert.created_at] = Alert.created_at - a_minute
+    if deleted:
+        values[Alert.deleted_at] = Alert.deleted_at - a_minute
+    Alert.query.filter(*criteria).update(values, synchronize_session='fetch')
 
 
 def get_current_alerts(sid):
@@ -69,7 +79,7 @@ class TestAlert:
         Alert.update_all_for_term(2178)
         alerts = Alert.current_alerts_for_sid(sid='3456789012', viewer_id='2040')
         assert _parse(alerts[0]['updatedAt']) == _parse(alerts[0]['createdAt'])
-        sleep(1.0)
+        backdate_alerts(Alert.sid == '3456789012')
         Alert.deactivate_all_for_term(2178)
         Alert.update_all_for_term(2178)
         alerts = Alert.current_alerts_for_sid(sid='3456789012', viewer_id='2040')
@@ -83,7 +93,7 @@ class TestAlert:
         alerts = Alert.current_alerts_for_sid(sid='11667051', viewer_id='2040')
         alert = next((a for a in alerts if a['alertType'] == 'midterm'), None)
         assert _parse(alert['updatedAt']) == _parse(alert['createdAt'])
-        sleep(0.5)
+        backdate_alerts(Alert.id == alert['id'])
         Alert.deactivate_all_for_term(2178)
         Alert.update_all_for_term(2178)
         alerts = Alert.current_alerts_for_sid(sid='11667051', viewer_id='2040')
@@ -100,8 +110,8 @@ class TestAlert:
                             filter(Alert.deleted_at != None).  # noqa: E711
                             first()
                             )
-        inactivation_timestamp = inactive_alert_1.updated_at
-        sleep(0.5)
+        backdate_alerts(Alert.id == inactive_alert_1.id, created=False, deleted=True)
+        inactivation_timestamp = Alert.query.filter_by(id=inactive_alert_1.id).first().updated_at
         Alert.deactivate_all_for_term(2178)
         inactive_alert_1 = Alert.query.filter_by(id=inactive_alert_1.id).first()
         inactive_alert_2 = (Alert.query.
@@ -122,7 +132,6 @@ class TestAlert:
         assert created_at.startswith(actual_action_date)
         assert alert['updatedAt'] == created_at
 
-        sleep(1.0)
         Alert.deactivate_all_for_term(2178)
         Alert.update_all_for_term(2178)
         alerts = Alert.current_alerts_for_sid(sid='11667051', viewer_id='2040')
