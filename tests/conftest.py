@@ -30,6 +30,7 @@ import random
 import string
 import time
 from datetime import UTC, datetime
+from unittest import mock
 
 import boto3
 import pytest
@@ -251,7 +252,18 @@ def fake_aws(app):
     with mock_aws():
         client = boto3.client('sqs', region_name=app.config['AWS_REGION'])
         queue = client.create_queue(QueueName='fake_sqs')
-        with override_config(app, 'AWS_SQS_QUEUE_URL', queue['QueueUrl']):
+
+        # In production, every S3, SQS and SES call assumes a role through STS and builds a new boto3 client.
+        # For better test performance, assume the role once here and hand out one client per service for the whole session.
+        from boac.externals import aws, s3, ses, sqs
+        session = aws.get_session()
+        region = app.config['AWS_REGION']
+        with (
+            override_config(app, 'AWS_SQS_QUEUE_URL', queue['QueueUrl']),
+            mock.patch.object(s3, '_get_client', return_value=session.client('s3', region_name=region)),
+            mock.patch.object(ses, '_get_client', return_value=session.client('ses', region_name=region)),
+            mock.patch.object(sqs, '_get_client', return_value=session.client('sqs', region_name=region)),
+        ):
             yield
 
 

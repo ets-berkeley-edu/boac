@@ -103,12 +103,15 @@ def override_config(app, key, value):
 
 @contextmanager
 def pause_mock_sts():
-    """Temporarily pause moto's AWS mock, which can get in the way of tests incorporating other external services, such as CAS."""
-    moto.mock_aws().stop()
+    """Temporarily pause moto's AWS mock, which can get in the way of tests incorporating other external services, such as CAS.
+
+    Avoid deleting data to preserve the mock AWS resources for the whole session.
+    """
+    moto.mock_aws().stop(remove_data=False)
     try:
         yield
     finally:
-        moto.mock_aws().start()
+        moto.mock_aws().start(reset=False)
 
 def refresh_loch_appointment_search_index(app, comments=None, deleted_comments=None):
     """Copy appointment comments into the loch's CDC tables and search index, or remove them, so search tests can find them."""
