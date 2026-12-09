@@ -122,7 +122,7 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
             'subject': self.collapsed_note_subject(note),
             'category': self.collapsed_note_category(note),
             'created_date': self.collapsed_note_date(note),
-            'is_draft': self.collapsed_note_is_draft(note),
+            'is_draft': self.note_is_draft(note),
         }
 
     def collapsed_note_subject(self, note):
@@ -136,7 +136,7 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
         category_loc = By.ID, f'note-{note.record_id}-category-closed'
         return self.element(category_loc).text if self.is_present(category_loc) else None
 
-    def collapsed_note_is_draft(self, note):
+    def note_is_draft(self, note):
         return self.is_present((By.ID, f'note-{note.record_id}-is-draft'))
 
     # Expanded note
@@ -248,6 +248,10 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
         self.collapse_item(note)
         date = note.set_date or note.updated_date
         expected_short_updated_date = self.expected_item_short_date_format(date)
+        if note.is_draft:
+            utils.assert_existence(self.note_is_draft(note))
+        else:
+            assert not self.note_is_draft(note)
         if note.subject:
             utils.assert_equivalence(self.collapsed_note_subject(note), note.subject)
         utils.assert_equivalence(self.collapsed_note_date(note), expected_short_updated_date)
@@ -255,6 +259,10 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
         # Expanded
 
         self.expand_item(note)
+        if note.is_draft:
+            utils.assert_existence(self.note_is_draft(note))
+        else:
+            assert not self.note_is_draft(note)
         utils.assert_existence(self.expanded_note_advisor(note))
 
         if note.advisor.dept_memberships:
