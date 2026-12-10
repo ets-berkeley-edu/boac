@@ -94,18 +94,18 @@ def can_current_user_edit_note(note):
         if is_peer_advisor_manager(current_user, note.peer_advising_department_id):
             # A PAM oversees the peer advisors' notes and comments, not those of other PAMs in the department.
             # We check the author's membership because author_role is copied from a free-text CalNet title.
-            if is_author or _is_peer_advisor_in_department(note.author_uid, note.peer_advising_department_id):
+            if is_author or is_peer_advisor_in_department(note.author_uid, note.peer_advising_department_id):
                 can_edit_note = _has_peer_advising_role_type('peer_advisor_manager')
         elif is_author and is_peer_advisor(current_user):
             can_edit_note = _has_peer_advising_role_type('peer_advisor')
     return can_edit_note
 
 
-def _is_peer_advisor_in_department(uid, peer_advising_department_id):
-    # Deleted memberships count, so a PAM can still edit notes written by a peer advisor who has since left the department.
+def is_peer_advisor_in_department(uid, peer_advising_department_id):
+    # A PAM can still edit notes written by a peer advisor who has since left the department.
     memo = g.setdefault('peer_advisor_department_ids_by_uid', {}) if has_request_context() else {}
     if uid not in memo:
-        user_id = AuthorizedUser.get_id_per_uid(uid) if uid else None
+        user_id = AuthorizedUser.get_id_per_uid(uid, include_deleted=True) if uid else None
         memberships = PeerAdvisingDepartmentMember.find_peer_advising_memberships_by_user_id(user_id, include_deleted=True) if user_id else []
         memo[uid] = {m['peer_advising_department_id'] for m in memberships if m['role_type'] == 'peer_advisor'}
     return peer_advising_department_id in memo[uid]
@@ -494,7 +494,7 @@ def note_to_compatible_json(
     }
     peer_advising_department_id = note.get('peer_advising_department_id')
     if peer_advising_department_id:
-        api_json['author']['isPeerAdvisorInDepartment'] = _is_peer_advisor_in_department(
+        api_json['author']['isPeerAdvisorInDepartment'] = is_peer_advisor_in_department(
             api_json['author']['uid'],
             peer_advising_department_id,
         )

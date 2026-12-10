@@ -328,7 +328,7 @@ const getNoteLabel = (note: Note, index: number) => {
   const attachments = note.attachments.length ? `, ${note.attachments.length} attachments` : ''
   const createdDate = `${DateTime.fromISO(note.createdAt).toLocaleString(DateTime.DATE_FULL)}`
   const rowPosition = `${index + 1} of ${size(props.notes)}`
-  return `${rowPosition}, ${getStudentName(note)}. ${truncate(stripHtmlAndSummarize(note.body, note.taggedUsers), {length: 50, separator: ' '})} dated ${createdDate}${attachments}${getNoteAuthorLabel(note)}.`
+  return `${rowPosition}, ${getStudentName(note)}. ${truncate(stripHtmlAndSummarize(note.body || summarizeTopics(note.topics), note.taggedUsers), {length: 50, separator: ' '})} dated ${createdDate}${attachments}${getNoteAuthorLabel(note)}.`
 }
 
 const getNotePosition = (index: number) => `${index + 1} of ${size(props.notes) || 'unknown'}`
