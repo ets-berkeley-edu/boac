@@ -519,6 +519,9 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
 
     EDIT_NOTE_SAVE_BUTTON = By.ID, 'save-note-button'
 
+    def is_save_note_edit_enabled(self):
+        return self.element(self.EDIT_NOTE_SAVE_BUTTON).is_enabled()
+
     def click_save_note_edit(self):
         app.logger.debug('Clicking the edit note Save button')
         self.wait_for_element_and_click(self.EDIT_NOTE_SAVE_BUTTON)

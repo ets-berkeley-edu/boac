@@ -445,3 +445,8 @@ class BEATestConfig(BEATestBaseConfigs):
     def user_tagging(self):
         self.set_base_configs(opts={'include_inactive': True})
         self.set_test_students(count=app.config['MAX_NOTES_OR_APPTS_STUDENTS_COUNT'], opts={'appts': True, 'e_forms': True})
+
+    def user_tag_rules(self):
+        # The writer is a CE3 advisor, so their notes can be made private and trip the private-note tag rule.
+        self.set_base_configs(dept=Department.ZCEEE, opts={'include_inactive': True})
+        self.set_test_students(count=app.config['MAX_NOTES_OR_APPTS_STUDENTS_COUNT'], opts={'appts': True})

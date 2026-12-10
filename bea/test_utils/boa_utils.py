@@ -945,6 +945,42 @@ def get_user_tags(user, archived=False):
     }) for row in results.mappings()]
 
 
+def get_all_user_tags(user):
+    # Unlike get_user_tags, this keeps archived and soft-deleted rows, so tests can see a tag removed by an edit or delete.
+    sql = """SELECT ut.id, ut.object_id, ut.object_type, ut.read_by_user, ut.archived_by_user, ut.created_at, ut.deleted_at
+               FROM user_tags ut
+               JOIN authorized_users au ON au.id = ut.user_id
+              WHERE au.uid = :uid
+           ORDER BY ut.created_at DESC, ut.id DESC"""
+    results = db.session.execute(text(sql), {'uid': user.uid})
+    std_commit(allow_test_environment=True)
+    return [UserTag({
+        'created_date': row['created_at'],
+        'deleted_date': row['deleted_at'],
+        'id': row['id'],
+        'is_archived': row['archived_by_user'],
+        'is_read': row['read_by_user'],
+        'object_id': str(row['object_id']),
+        'object_type': row['object_type'],
+        'tagged_user': user,
+    }) for row in results.mappings()]
+
+
+def get_active_peer_advisor_manager():
+    # Any active peer advising manager will do for tests that only need to open the peer template editor.
+    sql = """SELECT au.uid
+               FROM authorized_users au
+               JOIN peer_advising_department_members m ON m.authorized_user_id = au.id
+              WHERE m.role_type = 'peer_advisor_manager'
+                AND m.deleted_at IS NULL
+                AND au.deleted_at IS NULL
+           ORDER BY au.uid
+              LIMIT 1"""
+    row = db.session.execute(text(sql)).mappings().first()
+    std_commit(allow_test_environment=True)
+    return User({'uid': str(row['uid'])}) if row else None
+
+
 def set_user_calnet_name(user):
     sql = "SELECT json->>'name' AS name FROM json_cache WHERE key = :key"
     row = db.session.execute(text(sql), {'key': f'calnet_user_for_uid_{user.uid}'}).mappings().first()

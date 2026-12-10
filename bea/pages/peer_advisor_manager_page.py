@@ -207,6 +207,8 @@ class PeerAdvisorManagerPage(PeerAdvisingNoteTable):
     PEER_TEMPLATE_CANCEL_BTN = By.ID, 'cancel-peer-advising-note-template'
     PEER_TEMPLATE_SAVE_BTN = By.ID, 'save-new-peer-advising-note-template'
     PEER_TEMPLATE_DUPE_NAME_MSG = By.XPATH, '//div[contains(text(), "You have an existing template named")]'
+    # Shown while the template body holds "@" followed by digits, which a template may not contain.
+    PEER_TEMPLATE_USER_TAG_HINT = By.ID, 'peer-advising-note-template-user-tag-hint'
 
     def enter_peer_template_name(self, name):
         app.logger.info(f'Entering peer advising template name {name}')

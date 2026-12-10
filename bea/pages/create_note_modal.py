@@ -27,7 +27,7 @@ import time
 from datetime import datetime
 
 from flask import current_app as app
-from selenium.common.exceptions import TimeoutException
+from selenium.common.exceptions import NoSuchElementException, StaleElementReferenceException, TimeoutException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.select import Select
 
@@ -123,6 +123,72 @@ class CreateNoteModal(Page):
         except TimeoutException:
             return []
         return [el.text.strip() for el in self.elements(loc)]
+
+    # The tag picker that opens under the editor while an "@" tag is being typed.
+    USER_TAG_DROPDOWN = By.XPATH, '//ul[@role="listbox"][starts-with(@id, "user-tag-listbox-")]'
+    USER_TAG_DROPDOWN_MESSAGE = By.XPATH, '//ul[@role="listbox"][starts-with(@id, "user-tag-listbox-")]/li[@class="user-tag-message"]'
+
+    def type_user_tag_text(self, textbox_loc, text):
+        # Types tag text without picking an option, for checking what the picker does with it.
+        app.logger.info('Typing user tag text without choosing an option')
+        self.type_chars(textbox_loc, text)
+
+    def is_user_tag_dropdown_open(self):
+        return self.is_present(self.USER_TAG_DROPDOWN)
+
+    def user_tag_dropdown_message(self):
+        # The picker shows "Searching…" while the lookup runs, then either options or one status message.
+        self.when_present(self.USER_TAG_DROPDOWN, utils.get_short_timeout())
+        tries = 0
+        while tries < utils.get_short_timeout() * 2:
+            tries += 1
+            # The rows are swapped out as the lookup finishes, so an element can vanish between finding and reading it.
+            try:
+                text = self.el_text_if_exists(self.USER_TAG_DROPDOWN_MESSAGE)
+                if text and text.strip() != 'Searching…':
+                    return text.strip()
+                if not text and self.elements((By.XPATH, f'{self.USER_TAG_DROPDOWN[1]}/li[@role="option"]')):
+                    return None
+            except (NoSuchElementException, StaleElementReferenceException):
+                pass
+            time.sleep(0.5)
+        return None
+
+    def replace_editor_text(self, textbox_loc, text):
+        # Retyping the whole body is the dependable way to drop tag chips; CKEditor chips are awkward to select one by one.
+        app.logger.info('Replacing the editor text')
+        self.remove_chars_and_send_keys(textbox_loc, text)
+
+    # The warning region under the editor. It stays in the DOM while empty so screen readers announce it when it fills.
+    USER_TAG_WARNING_ITEMS = By.XPATH, '//*[@role="alert"][contains(@id, "-user-tag-warning")]//li'
+
+    def user_tag_warning_id(self, textbox_loc):
+        # The editor points its aria-describedby at the warning region while it lists tags. Read it right after the
+        # warning appears: CKEditor re-renders the textbox on focus changes and can drop the attribute.
+        described_by = self.element(textbox_loc).get_attribute('aria-describedby') or ''
+        return next((i for i in described_by.split() if i.endswith('-user-tag-warning')), None)
+
+    def user_tag_warning_items(self):
+        # Found by role and id rather than through aria-describedby, which focus changes can strip (see above).
+        try:
+            return [el.text.strip() for el in self.elements(self.USER_TAG_WARNING_ITEMS)]
+        except StaleElementReferenceException:
+            return []
+
+    def wait_for_user_tag_warning(self, count):
+        # The tag check runs 300 ms after the tags or their context change, so poll until the list settles at `count`.
+        tries = 0
+        max_tries = utils.get_short_timeout() * 2
+        while tries < max_tries:
+            tries += 1
+            items = self.user_tag_warning_items()
+            if len(items) == count:
+                return items
+            time.sleep(0.5)
+        raise TimeoutException(f'Expected {count} user tag warnings, saw {self.user_tag_warning_items()}')
+
+    def is_textbox_aria_invalid(self, textbox_loc):
+        return self.element(textbox_loc).get_attribute('aria-invalid') == 'true'
 
     def enter_note_body(self, note):
         app.logger.info(f'Entering note body {note.body}')
@@ -527,6 +593,15 @@ class CreateNoteModal(Page):
     def click_create_template(self):
         app.logger.info('Saving the template')
         self.wait_for_element_and_click(self.CREATE_TEMPLATE_BUTTON)
+
+    # Shown beside "Save as template" and in the template editor while the body holds a tag, since templates can't have any.
+    TEMPLATE_USER_TAG_HINT = By.ID, 'template-user-tag-hint'
+
+    def is_save_as_template_enabled(self):
+        return self.element(self.SAVE_AS_TEMPLATE_BUTTON).is_enabled()
+
+    def is_update_template_enabled(self):
+        return self.element(self.UPDATE_TEMPLATE_BUTTON).is_enabled()
 
     def is_create_template_enabled(self):
         return self.element(self.CREATE_TEMPLATE_BUTTON).is_enabled()
