@@ -24,6 +24,7 @@ ENHANCEMENTS, OR MODIFICATIONS.
 """
 
 import json
+from io import BytesIO
 
 from boac import std_commit
 from boac.models.authorized_user import AuthorizedUser
@@ -31,7 +32,7 @@ from boac.models.note import Note
 from boac.models.note_read import NoteRead
 from boac.models.peer_advising_department import PeerAdvisingDepartment
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
-from tests.util import mock_advising_note_s3_bucket
+from tests.util import mock_advising_note_s3_bucket, override_config
 
 admin_uid = '2040'
 asc_advisor_uid = '6446'
@@ -39,6 +40,7 @@ ce3_advisor_uid = '2525'
 ce3_navcal_peer_advisor_uid = '1133400'
 ce3_navcal_peer_advisor_2_uid = '188444'
 ce3_navcal_peer_advisor_manager_uid = '2525'
+ce3_navcal_peer_advisor_manager_2_uid = '82541132'
 coe_advisor_no_advising_data_uid = '1022796'
 coe_mech_peer_advisor_uid = '1913062'
 coe_student = {
@@ -100,6 +102,52 @@ class TestCreatePeerAdvisingNote:
                     note_id=note.id,
                 )
 
+    def test_attachment_permissions(self, app, client, fake_auth):
+        """A PAM can't add attachments to another PAM's note, and a peer advisor can't add them to a note by someone else."""
+        navcal_department = PeerAdvisingDepartment.get_department_by_name('NAVCAL')
+        attachment = f"{app.config['BASE_DIR']}/fixtures/mock_advising_note_attachment_1.txt"
+        notes_by_author_uid = {}
+        for author_uid in (ce3_navcal_peer_advisor_2_uid, ce3_navcal_peer_advisor_manager_2_uid):
+            notes_by_author_uid[author_uid] = Note.create(
+                author_uid=author_uid,
+                author_name='Ines Calloway',
+                author_role='Peer Advisor',
+                author_dept_codes=[],
+                body='Reviewed the course plan together.',
+                peer_advising_department_id=navcal_department.id,
+                sid='11667051',
+                subject='Course plan',
+            )
+        std_commit(allow_test_environment=True)
+
+        # One PAM may not add attachments to another PAM's note.
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        _api_note_attachments_upload(
+            app=app,
+            attachments=[attachment],
+            client=client,
+            expected_status_code=403,
+            note_id=notes_by_author_uid[ce3_navcal_peer_advisor_manager_2_uid].id,
+        )
+        # A peer advisor may not add attachments to another peer advisor's note, nor to a PAM's.
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        for note in notes_by_author_uid.values():
+            _api_note_attachments_upload(
+                app=app,
+                attachments=[attachment],
+                client=client,
+                expected_status_code=403,
+                note_id=note.id,
+            )
+        # A missing note is not found.
+        _api_note_attachments_upload(
+            app=app,
+            attachments=[attachment],
+            client=client,
+            expected_status_code=404,
+            note_id=999999999,
+        )
+
     def test_invalid_peer_advising_department_id(self, client, fake_auth):
         coe_mech_peer_advisor = AuthorizedUser.find_by_uid(coe_mech_peer_advisor_uid)
         user_id = coe_mech_peer_advisor.id
@@ -147,6 +195,50 @@ class TestCreatePeerAdvisingNote:
         assert set(note['topics']) == set(topics)
         assert len(note.get('attachments')) == 2
 
+    def test_create_with_attachments(self, app, client, fake_auth):
+        """A peer advisor creates a note, then uploads its attachments in a second call, as the frontend does."""
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        note = _api_create_peer_advising_note(
+            body='Shared a study plan and a list of tutoring hours.',
+            client=client,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_department_id,
+            sid=coe_student['sid'],
+            subject='Study plan',
+        )
+        note_id = note['id']
+        assert not note.get('attachments')
+        api_json = _api_note_attachments_upload(
+            app=app,
+            attachments=_mock_attachment_paths(app),
+            client=client,
+            note_id=note_id,
+        )
+        assert api_json['id'] == note_id
+        assert sorted(a['filename'] for a in api_json['attachments']) == _mock_attachment_filenames()
+        # The attachments are saved with the note, not just echoed back in the response.
+        std_commit(allow_test_environment=True)
+        assert len(Note.find_by_id(note_id).attachments) == 2
+
+    def test_create_with_disallowed_attachment(self, app, client, fake_auth):
+        """Rejects an attachment whose file type isn't allowed and leaves the new note without attachments."""
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        note = _api_create_peer_advising_note(
+            body='Tried to attach an archive.',
+            client=client,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_department_id,
+            sid=coe_student['sid'],
+            subject='Archive',
+        )
+        api_json = _api_note_attachments_upload(
+            app=app,
+            attachments=[(BytesIO(b'PK'), 'archive.zip')],
+            client=client,
+            expected_status_code=400,
+            note_id=note['id'],
+        )
+        assert '.zip file attachment not allowed' in api_json['message']
+        assert not Note.find_by_id(note['id']).attachments
+
 
 class TestGetPeerAdvisingNotesAuthoredBy:
 
@@ -177,12 +269,12 @@ class TestGetPeerAdvisingNotesAuthoredBy:
         for uid in [None, coe_advisor_no_advising_data_uid, coe_student['uid']]:
             if uid:
                 fake_auth.login(uid)
-        self._api_notes_authored_by(
-            client=client,
-            expected_status_code=401,
-            peer_advising_department_id=1,
-            uid=uid,
-        )
+            self._api_notes_authored_by(
+                client=client,
+                expected_status_code=401,
+                peer_advising_department_id=1,
+                uid=uid,
+            )
 
     def test_authorized(self, client, fake_auth):
         """Advisor can view notes created by another Advisor or Peer Advisor user."""
@@ -219,6 +311,41 @@ class TestGetPeerAdvisingNotesAuthoredBy:
             uid=peer_advisor.uid,
         )
         assert not len(api_json)
+
+    def test_author_flag(self, client, fake_auth):
+        """Notes say whether the author is a peer advisor in the department, so the frontend can tell whether a PAM may edit them."""
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        navcal_department_id = PeerAdvisingDepartment.get_department_by_name('NAVCAL').id
+        for author_uid in (ce3_navcal_peer_advisor_uid, ce3_navcal_peer_advisor_manager_uid):
+            Note.create(
+                author_uid=author_uid,
+                peer_advising_department_id=navcal_department_id,
+                author_name='Wren Talbot',
+                author_role='Peer Advisor',
+                author_dept_codes=[],
+                body='Talked through a plan for next term.',
+                sid=coe_student['sid'],
+                subject='Planning',
+            )
+        # A peer advisor's note can be edited by the department's PAM.
+        api_json = self._api_notes_authored_by(
+            client=client,
+            peer_advising_department_id=navcal_department_id,
+            uid=ce3_navcal_peer_advisor_uid,
+        )
+        assert len(api_json)
+        for note in api_json:
+            assert note['author']['isPeerAdvisorInDepartment'] is True
+            assert note['peerAdvisingDepartmentId'] == navcal_department_id
+        # A PAM's note can't be edited by another PAM.
+        api_json = self._api_notes_authored_by(
+            client=client,
+            peer_advising_department_id=navcal_department_id,
+            uid=ce3_navcal_peer_advisor_manager_uid,
+        )
+        assert len(api_json)
+        for note in api_json:
+            assert note['author']['isPeerAdvisorInDepartment'] is False
 
 
 class TestGetPeerAdvisingNotes:
@@ -402,6 +529,36 @@ class TestPeerAdvisorAddNoteComment:
         notes_read = NoteRead.get_notes_read_by_user(viewer_id=note_author_id, note_ids=[mock_navcal_peer_advising_note.id, api_json['id']])
         assert len(notes_read) == 0
 
+    def test_peer_advisor_note_comment_with_attachments(self, app, client, fake_auth, mock_navcal_peer_advising_note):
+        """Peer advisor can attach files to a new comment on a note in their department."""
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        with mock_advising_note_s3_bucket(app):
+            api_json = self._api_add_note_comment(
+                attachments=_mock_attachment_paths(app),
+                body='Attached the forms we went over.',
+                client=client,
+                parent_note_id=mock_navcal_peer_advising_note.id,
+            )
+        assert api_json['parentNoteId'] == mock_navcal_peer_advising_note.id
+        assert sorted(a['filename'] for a in api_json['attachments']) == _mock_attachment_filenames()
+        # The attachments belong to the comment, not to its parent note.
+        std_commit(allow_test_environment=True)
+        assert len(Note.find_by_id(api_json['id']).attachments) == 2
+        assert not Note.find_by_id(mock_navcal_peer_advising_note.id).attachments
+
+    def test_note_comment_with_disallowed_attachment(self, app, client, fake_auth, mock_navcal_peer_advising_note):
+        """Rejects a new comment whose attachment has a file type that isn't allowed."""
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        with mock_advising_note_s3_bucket(app):
+            api_json = self._api_add_note_comment(
+                attachments=[(BytesIO(b'PK'), 'archive.zip')],
+                body='A comment with an archive.',
+                client=client,
+                expected_status_code=400,
+                parent_note_id=mock_navcal_peer_advising_note.id,
+            )
+        assert '.zip file attachment not allowed' in api_json['message']
+
 
     @classmethod
     def _api_add_note_comment(
@@ -415,7 +572,7 @@ class TestPeerAdvisorAddNoteComment:
         data = {
             'parentNoteId': parent_note_id,
             'body': body,
-            'attachments': attachments,
+            **_attachment_form_data(attachments or []),
         }
         response = client.post(
             '/api/peer_advising/note/add_comment',
@@ -533,6 +690,79 @@ class TestPeerAdvisorEditNoteComment:
         )
         assert len(notes_read) == 0
 
+    def test_edit_comment_add_attachments(self, app, client, fake_auth, mock_navcal_peer_advising_note_with_comments):
+        """Comment author can add attachments when editing, and later edits keep the ones already there."""
+        comment = self._get_comment_by_author(mock_navcal_peer_advising_note_with_comments.id, ce3_navcal_peer_advisor_uid)
+        assert not comment.attachments
+        attachment_1, attachment_2 = _mock_attachment_paths(app)
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        with mock_advising_note_s3_bucket(app):
+            api_json = self._api_edit_note_comment(
+                attachments=[attachment_1],
+                body='Adding the first form.',
+                client=client,
+                comment_id=comment.id,
+                parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+            )
+            assert [a['filename'] for a in api_json['attachments']] == ['mock_advising_note_attachment_1.txt']
+            api_json = self._api_edit_note_comment(
+                attachments=[attachment_2],
+                body='Adding the second form.',
+                client=client,
+                comment_id=comment.id,
+                parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+            )
+        assert sorted(a['filename'] for a in api_json['attachments']) == _mock_attachment_filenames()
+        std_commit(allow_test_environment=True)
+        assert len(Note.find_by_id(comment.id).attachments) == 2
+
+    def test_edit_comment_replace_attachment(self, app, client, fake_auth, mock_navcal_peer_advising_note_with_comments):
+        """Comment author can remove one attachment and add another in the same edit."""
+        comment = self._get_comment_by_author(mock_navcal_peer_advising_note_with_comments.id, ce3_navcal_peer_advisor_uid)
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        with mock_advising_note_s3_bucket(app):
+            api_json = self._api_edit_note_comment(
+                attachments=_mock_attachment_paths(app),
+                body='Two forms attached.',
+                client=client,
+                comment_id=comment.id,
+                parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+            )
+            removed_id, kept_id = [a['id'] for a in api_json['attachments']]
+            api_json = self._api_edit_note_comment(
+                attachments=[(BytesIO(b'Revised hours.'), 'revised_hours.txt')],
+                body='Swapped in the revised hours.',
+                client=client,
+                comment_id=comment.id,
+                delete_attachment_ids=[removed_id],
+                parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+            )
+        attachment_ids = [a['id'] for a in api_json['attachments']]
+        assert removed_id not in attachment_ids
+        assert kept_id in attachment_ids
+        assert 'revised_hours.txt' in [a['filename'] for a in api_json['attachments']]
+        assert len(attachment_ids) == 2
+
+    def test_edit_other_advisor_comment_attachments(self, app, client, fake_auth, mock_navcal_peer_advising_note_with_comments):
+        """Peer advisor cannot add attachments to another advisor's comment."""
+        comment = self._get_comment_by_author(mock_navcal_peer_advising_note_with_comments.id, ce3_navcal_peer_advisor_uid)
+        fake_auth.login(ce3_navcal_peer_advisor_2_uid)
+        with mock_advising_note_s3_bucket(app):
+            self._api_edit_note_comment(
+                attachments=_mock_attachment_paths(app),
+                body='Not my comment to change.',
+                client=client,
+                comment_id=comment.id,
+                expected_status_code=404,
+                parent_note_id=mock_navcal_peer_advising_note_with_comments.id,
+            )
+        assert not Note.find_by_id(comment.id).attachments
+
+    @classmethod
+    def _get_comment_by_author(cls, parent_note_id, author_uid):
+        comments = Note.get_note_comments_by_parent_ids([parent_note_id])
+        return next(c for c in comments if c.author_uid == author_uid)
+
     @classmethod
     def _api_edit_note_comment(
             cls,
@@ -541,14 +771,18 @@ class TestPeerAdvisorEditNoteComment:
             client,
             parent_note_id,
             attachments=None,
+            delete_attachment_ids=None,
             expected_status_code=200,
     ):
         data = {
             'id': comment_id,
             'parentNoteId': parent_note_id,
             'body': body,
-            'attachments': attachments,
+            **_attachment_form_data(attachments or []),
         }
+        # The frontend sends the IDs of attachments to remove as one comma-separated value.
+        if delete_attachment_ids:
+            data['deleteAttachmentIds'] = ','.join(str(id_) for id_ in delete_attachment_ids)
         response = client.post(
             '/api/peer_advising/note/edit_comment',
             buffered=True,
@@ -697,10 +931,13 @@ class TestUpdatePeerAdvisingNotes:
         data = {
             'id': note_id,
             'body': body,
-            'contactType': contact_type,
             'subject': subject,
             'topics': topics or [],
         }
+        # Multipart form data turns None into the string 'None', which the API rejects as a contact type, so only
+        # send a contact type when the test sets one.
+        if contact_type:
+            data['contactType'] = contact_type
         response = client.post(
             '/api/peer_advising/note/update',
             buffered=True,
@@ -775,6 +1012,95 @@ class TestUpdatePeerAdvisingNotes:
         )
         assert set(api_json['topics']) == set(fresh_topics)
 
+    def test_update_note_and_add_attachments(self, app, client, fake_auth):
+        """After a note is updated, its author and the department's PAM can each add attachments, and later updates keep them."""
+        attachment_1, attachment_2 = _mock_attachment_paths(app)
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        self._api_peer_advising_note_update(
+            body='Revised the plan and attached the worksheet.',
+            client=client,
+            note_id=self.peer_advising_note_id,
+            subject='Revised plan',
+        )
+        api_json = _api_note_attachments_upload(
+            app=app,
+            attachments=[attachment_1],
+            client=client,
+            note_id=self.peer_advising_note_id,
+        )
+        assert [a['filename'] for a in api_json['attachments']] == ['mock_advising_note_attachment_1.txt']
+
+        # A PAM may add attachments to a note by a peer advisor in their department.
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        api_json = _api_note_attachments_upload(
+            app=app,
+            attachments=[attachment_2],
+            client=client,
+            note_id=self.peer_advising_note_id,
+        )
+        assert sorted(a['filename'] for a in api_json['attachments']) == _mock_attachment_filenames()
+
+        # The update endpoint doesn't take attachments, so saving the note again must leave them in place.
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        api_json = self._api_peer_advising_note_update(
+            body='One more revision.',
+            client=client,
+            note_id=self.peer_advising_note_id,
+            subject='Revised plan',
+        )
+        assert sorted(a['filename'] for a in api_json['attachments']) == _mock_attachment_filenames()
+
+    def test_add_attachments_over_limit(self, app, client, fake_auth):
+        """Rejects attachments that would push an existing note past the per-note limit."""
+        fake_auth.login(ce3_navcal_peer_advisor_uid)
+        note = _api_create_peer_advising_note(
+            body='Two worksheets so far.',
+            client=client,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_department_id,
+            sid=self.student_sid_of_note,
+            subject='Worksheets',
+        )
+        _api_note_attachments_upload(
+            app=app,
+            attachments=_mock_attachment_paths(app),
+            client=client,
+            note_id=note['id'],
+        )
+        # Lower the limit to the note's current count, so one more attachment is too many.
+        with override_config(app, 'NOTES_ATTACHMENTS_MAX_PER_NOTE', 2):
+            api_json = _api_note_attachments_upload(
+                app=app,
+                attachments=[(BytesIO(b'One worksheet too many.'), 'worksheet_3.txt')],
+                client=client,
+                expected_status_code=400,
+                note_id=note['id'],
+            )
+        assert 'No more than 2 attachments' in api_json['message']
+        std_commit(allow_test_environment=True)
+        assert len(Note.find_by_id(note['id']).attachments) == 2
+
+    def test_pam_updates_note_of_disabled_peer_advisor(self, client, fake_auth):
+        """A PAM can still edit a peer advisor's note after the peer advisor is disabled."""
+        # Disabling a peer advisor whose only role is peer advising ends the membership and deletes the BOA account.
+        peer_advisor_user_id = AuthorizedUser.get_id_per_uid(ce3_navcal_peer_advisor_uid)
+        PeerAdvisingDepartmentMember.delete_membership(
+            authorized_user_id=peer_advisor_user_id,
+            peer_advising_department_id=self.ce3_navcal_peer_advising_department_id,
+        )
+        AuthorizedUser.delete(ce3_navcal_peer_advisor_uid)
+        assert AuthorizedUser.get_id_per_uid(ce3_navcal_peer_advisor_uid) is None
+
+        fake_auth.login(ce3_navcal_peer_advisor_manager_uid)
+        subject = 'Follow-up after the advisor left'
+        api_json = self._api_peer_advising_note_update(
+            body='Checked in on the plan from last week.',
+            client=client,
+            note_id=self.peer_advising_note_id,
+            subject=subject,
+        )
+        assert api_json['subject'] == subject
+        assert api_json['author']['isPeerAdvisorInDepartment'] is True
+
 
 def _api_create_peer_advising_note(
         client,
@@ -817,9 +1143,7 @@ def _api_note_attachments_upload(
     expected_status_code=200,
 ):
     with mock_advising_note_s3_bucket(app):
-        data = {}
-        for index, path in enumerate(attachments):
-            data[f'attachment[{index}]'] = open(path, 'rb')
+        data = _attachment_form_data(attachments)
         response = client.post(
             f'/api/peer_advisor/note/{note_id}/attachments',
             buffered=True,
@@ -838,3 +1162,28 @@ def _api_mark_note_read(
     response = client.post(f'/api/notes/{note_id}/mark_read')
     assert response.status_code == expected_status_code
     return response.json
+
+
+def _attachment_form_data(attachments):
+    """Name each attachment the way the frontend does (attachment[0], attachment[1], ...) for a multipart request.
+
+    An item is either a file path or a ready-made (stream, filename) tuple, which lets a test send a file type that has
+    no fixture. Files are read into memory so tests don't leave open handles behind.
+    """
+    data = {}
+    for index, attachment in enumerate(attachments):
+        if isinstance(attachment, tuple):
+            data[f'attachment[{index}]'] = attachment
+        else:
+            with open(attachment, 'rb') as file:
+                data[f'attachment[{index}]'] = (BytesIO(file.read()), attachment.rsplit('/', 1)[-1])
+    return data
+
+
+def _mock_attachment_filenames():
+    return ['mock_advising_note_attachment_1.txt', 'mock_advising_note_attachment_2.txt']
+
+
+def _mock_attachment_paths(app):
+    base_dir = app.config['BASE_DIR']
+    return [f'{base_dir}/fixtures/{filename}' for filename in _mock_attachment_filenames()]

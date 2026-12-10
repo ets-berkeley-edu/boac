@@ -60,7 +60,13 @@ from boac.lib.util import (
     to_bool_or_none,
     to_iso_format,
 )
-from boac.merged.advising_note import can_current_user_access_note, can_current_user_edit_note, get_author_uid, get_boa_attachment_stream
+from boac.merged.advising_note import (
+    can_current_user_access_note,
+    can_current_user_edit_note,
+    get_author_uid,
+    get_boa_attachment_stream,
+    is_peer_advisor_in_department,
+)
 from boac.merged.sis_terms import future_term_id
 from boac.merged.student import merge_enrollment_terms
 from boac.merged.user_tag import get_tagged_users_by_body, note_tag_context, sync_tags, validate_tags
@@ -167,20 +173,10 @@ def get_enrollment_terms_by_sid(sid):
 @peer_advisor_or_peer_advisor_manager
 def add_peer_advising_attachments(note_id):
     note = Note.find_by_id(note_id=note_id)
-    user_id = current_user.get_id()
-    is_authorized = get_author_uid(note) == current_user.uid \
-        or has_peer_advising_role_type(
-            peer_advising_department_id=note.peer_advising_department_id,
-            peer_advising_role_type='peer_advisor_manager',
-            user_id=user_id,
-        ) \
-        or has_peer_advising_role_type(
-            peer_advising_department_id=note.peer_advising_department_id,
-            peer_advising_role_type='peer_advisor',
-            user_id=user_id,
-        )
-    if not is_authorized:
-        raise ForbiddenRequestError('Sorry, you are not the author of this note.')
+    if not note:
+        raise ResourceNotFoundError('Note not found')
+    if not can_current_user_edit_note(note):
+        raise ForbiddenRequestError('Sorry, you are not authorized to add attachments to this note.')
     attachments = get_note_attachments_from_http_post()
     attachment_limit = app.config['NOTES_ATTACHMENTS_MAX_PER_NOTE']
     if len(attachments) + len(note.attachments) > attachment_limit:
@@ -193,7 +189,7 @@ def add_peer_advising_attachments(note_id):
     return tolerant_jsonify(
         get_boac_note_as_compatible_json(
             note=note,
-            note_read=NoteRead.find_or_create(user_id, [note_id]),
+            note_read=NoteRead.find_or_create(current_user.get_id(), [note_id]),
         ),
     )
 
@@ -297,11 +293,15 @@ def get_notes_authored_by():
                     'uid': row['author_uid'],
                     'name': row['author_name'],
                     'role': row['author_role'],
+                    'isPeerAdvisorInDepartment': is_peer_advisor_in_department(
+                        row['author_uid'],
+                        row['peer_advising_department_id'],
+                    ),
                 },
                 'body': row['body'],
                 'comments': get_boa_note_comments_as_compatible_json(row, comments_by_note_id, tagged_users_by_note_id),
                 'contactType': row['contact_type'],
-                'peerAdvisingDepartmentId': peer_advising_department_id,
+                'peerAdvisingDepartmentId': row['peer_advising_department_id'],
                 'sid': row['sid'],
                 'subject': row['subject'],
                 'taggedUsers': tagged_users_by_note_id[note_id],
