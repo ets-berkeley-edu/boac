@@ -58,6 +58,8 @@ pre_existing_peer_note_ids = boa_utils.get_peer_dept_note_ids(peer_dept_ls_id)
 note_1_by_ls_peer = Note({'advisor': peer_1_in_ls})
 note_2_by_ls_peer = Note({'advisor': peer_1_in_ls})
 note_3_by_ls_peer = Note({'advisor': peer_1_in_ls})
+# Tags the second L&S peer advisor, for TestPeerUserTags
+peer_tag_note = Note({'advisor': peer_1_in_ls})
 student_1_for_ls_peer_note = test_ls.test_students[4]
 student_2_for_ls_peer_note = test_ls.test_students[5]
 # Test comments - one by each peer advisor manager, on a note by an L&S peer advisor
@@ -689,6 +691,136 @@ class TestPeerAdvisingReports:
         file = self.pam_page.download_peer_note_csv()
         actual_note_ct = len(list(file))
         utils.assert_equivalence(actual_note_ct, expected_note_ct)
+
+
+@pytest.mark.usefixtures('page_objects')
+class TestPeerUserTags:
+    """A peer advisor tags someone in their peer department, and the name shows as @Name, never as a UID.
+
+    The tagged person is the second L&S peer advisor. Runs only as part of this file, after TestSetup creates the peers.
+    """
+
+    # The run's id comes first: a peer note has no subject, so its id is looked up by the body's first 20 characters.
+    body_phrase = f'{test_ls.test_id} peer tag body'
+    tag_row_id = None
+
+    @property
+    def body_loc(self):
+        # The editor being worked in is the only CKEditor on the page, so the first one matches it.
+        return self.peer_page.NOTE_BODY_TEXT_AREA
+
+    @property
+    def tag_text(self):
+        return f'@{peer_2_in_ls.full_name}'
+
+    def test_peer_tag_setup(self):
+        # Earlier classes logged both users in, so their CalNet names are cached for the picker.
+        boa_utils.set_user_calnet_name(peer_2_in_ls)
+        boa_utils.set_user_calnet_name(pam_in_coe)
+        boa_utils.delete_user_tags(peer_2_in_ls)
+
+    def test_rule_6_outside_dept_not_suggested(self):
+        # The CoE manager can read advising data, so the peer department rule is the only one that keeps them off the list.
+        assert boa_utils.can_access_advising_data(pam_in_coe)
+        assert boa_utils.is_advisor_or_director(pam_in_coe)
+        assert not boa_utils.is_active_peer_dept_member(pam_in_coe, peer_dept_ls_id)
+        self.homepage.switch_user(peer_1_in_ls, 'Peer Advising')
+        self.peer_page.when_visible(self.peer_page.PEER_NEW_NOTE_BTN, utils.get_short_timeout())
+        self.peer_page.click_new_peer_note_button()
+        self.peer_page.wait_for_note_body_editor()
+        self.peer_page.type_user_tag_text(self.body_loc, f' @{pam_in_coe.full_name}')
+        # Other people whose names contain the same words may be listed; the CoE manager must not be.
+        message = self.peer_page.user_tag_dropdown_message()
+        assert message in [None, f"No one you can tag matches '{pam_in_coe.full_name}'."]
+        assert not self.peer_page.is_present(self.peer_page.user_tag_option_loc(pam_in_coe))
+
+    def test_same_dept_peer_suggested(self):
+        # The positive control: someone in the writer's own peer department is offered.
+        self.peer_page.replace_editor_text(self.body_loc, '')
+        self.peer_page.type_user_tag_text(self.body_loc, f' @{peer_2_in_ls.full_name}')
+        self.peer_page.when_present(self.peer_page.user_tag_option_loc(peer_2_in_ls), utils.get_short_timeout())
+        self.peer_page.replace_editor_text(self.body_loc, '')
+
+    def test_create_tagged_peer_note(self):
+        # Continues in the new-note modal the picker tests left open.
+        peer_tag_note.student = student_1_for_ls_peer_note
+        peer_tag_note.body = self.body_phrase
+        peer_tag_note.contact_type = 'Phone'
+        peer_tag_note.topics = [Topic(PeerTopics.DBL_MAJOR.value)]
+        self.peer_page.add_student_to_peer_note(peer_tag_note.student)
+        self.peer_page.enter_note_body(peer_tag_note)
+        self.peer_page.enter_user_tag(self.body_loc, peer_2_in_ls)
+        self.peer_page.add_topics(peer_tag_note)
+        self.peer_page.select_contact_type(peer_tag_note)
+        self.peer_page.save_and_wait_for_peer_note(peer_tag_note)
+        rows = boa_utils.get_user_tag_rows(peer_2_in_ls, peer_tag_note.record_id)
+        assert len(rows) == 1
+        assert rows[0].deleted_date is None
+        assert rows[0].object_type == 'note'
+        # Kept for the manager re-save, which must leave this same row in place.
+        TestPeerUserTags.tag_row_id = rows[0].id
+
+    def test_peer_table_collapsed_shows_name(self):
+        visible = self.peer_page.peer_note_body_collapsed(peer_tag_note)
+        utils.assert_actual_includes_expected(visible, self.tag_text)
+        assert peer_2_in_ls.uid not in visible
+
+    def test_peer_table_expanded_shows_name(self):
+        self.peer_page.expand_peer_note(peer_tag_note)
+        visible = self.peer_page.peer_note_body(peer_tag_note)
+        utils.assert_actual_includes_expected(visible, self.tag_text)
+        assert peer_2_in_ls.uid not in visible
+
+    def test_peer_search_shows_name(self):
+        # Peer note search reads the data loch, so wait for the new note to reach it.
+        wait_for_cdc_upsert(peer_tag_note.record_id, 'create')
+        self.peer_page.enter_simple_search_and_click_button(self.body_phrase)
+        self.peer_search_page.assert_note_results_present()
+        self.peer_page.wait_for_peer_note(peer_tag_note)
+        visible = self.peer_page.peer_note_body_collapsed(peer_tag_note)
+        utils.assert_actual_includes_expected(visible, self.tag_text)
+        assert peer_2_in_ls.uid not in visible
+
+    def test_timeline_collapsed_shows_name(self):
+        # A peer note has no subject, so its collapsed timeline row summarizes the body.
+        self.homepage.switch_user(pam_in_ls)
+        self.student_page.load_page(student_1_for_ls_peer_note)
+        self.student_page.show_notes()
+        visible = self.student_page.collapsed_note_subject(peer_tag_note)
+        utils.assert_actual_includes_expected(visible, self.tag_text)
+        assert peer_2_in_ls.uid not in visible
+
+    def test_manager_resave_keeps_tag(self):
+        # Another person's save must not drop the tag or replace its row.
+        self.student_page.expand_item(peer_tag_note)
+        self.student_page.click_edit_note_button(peer_tag_note)
+        self.student_page.type_chars(self.student_page.NOTE_BODY_TEXT_AREA, ' edited')
+        assert self.student_page.is_save_note_edit_enabled()
+        self.student_page.click_save_note_edit()
+        self.student_page.when_not_present(self.student_page.EDIT_NOTE_SAVE_BUTTON, utils.get_short_timeout())
+        rows = boa_utils.get_user_tag_rows(peer_2_in_ls, peer_tag_note.record_id)
+        assert len(rows) == 1
+        assert rows[0].id == self.tag_row_id
+        assert rows[0].deleted_date is None
+
+    def test_peer_csv_shows_name(self):
+        self.student_page.click_pam_link()
+        self.pam_page.click_reporting_tab()
+        rows = [r for r in self.pam_page.download_peer_note_csv() if self.body_phrase in (r['body'] or '')]
+        assert len(rows) == 1
+        assert self.tag_text in rows[0]['body']
+        assert f'@{peer_2_in_ls.uid}' not in rows[0]['body']
+
+    def test_delete_tagged_peer_note(self):
+        # The department's manager can delete its notes. Starting from the PAM link works whatever page a failure left.
+        self.homepage.switch_user(pam_in_ls)
+        self.homepage.click_pam_link()
+        self.pam_page.click_peer_notes(peer_1_in_ls)
+        self.pam_page.expand_peer_note(peer_tag_note)
+        self.pam_page.delete_peer_note(peer_tag_note)
+        rows = boa_utils.get_user_tag_rows(peer_2_in_ls, peer_tag_note.record_id)
+        assert rows
+        assert all(t.deleted_date for t in rows)
 
 
 @pytest.mark.usefixtures('page_objects')
