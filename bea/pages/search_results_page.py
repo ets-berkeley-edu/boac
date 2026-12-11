@@ -237,6 +237,10 @@ class SearchResultsPage(ListViewAdmitPages):
         date_loc = By.ID, f'advising-note-last-modified-{note.record_id}'
         return self.el_text_if_exists(date_loc)
 
+    def note_result_snippet(self, note):
+        # The matched text shown under a note result, built from the loch's copy of the body.
+        return self.el_text_if_exists((By.ID, f'advising-note-search-result-snippet-{note.record_id}'))
+
     # Each result is a div with an h3 header; the snippet, advisor and date elements share the id prefix but have no h3.
     NOTE_SEARCH_RESULT_ROW = By.XPATH, '//div[starts-with(@id, "advising-note-search-result-")][h3]'
 

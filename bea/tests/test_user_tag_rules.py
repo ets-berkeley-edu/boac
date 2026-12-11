@@ -42,12 +42,6 @@ from bea.test_utils import boa_utils, nessie_timeline_utils, utils
 RAW_TAG_TEXT = ' @1234567'
 
 
-def _tag_rows(user, object_id, object_type=None):
-    # Every user_tags row for this user on one note or comment, deleted ones included, newest first.
-    return [t for t in boa_utils.get_all_user_tags(user)
-            if t.object_id == str(object_id) and (object_type is None or t.object_type == object_type)]
-
-
 def _wait_for_saved_body(note, text):
     # Returns the stored note once its body holds `text`. A draft save returns before the row is guaranteed visible here.
     for _ in range(utils.get_short_timeout()):
@@ -153,7 +147,7 @@ class TestUserTagRules:
         self.sync_note.body = f'Tag sync body {self.test.test_id}'
         self.student_page.load_page(self.student)
         self.student_page.create_note_with_user_tag(self.sync_note, self.tagged, self.student)
-        rows = _tag_rows(self.tagged, self.sync_note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.sync_note.record_id)
         assert len(rows) == 1
         assert rows[0].deleted_date is None
 
@@ -163,7 +157,7 @@ class TestUserTagRules:
         page.click_edit_note_button(self.sync_note)
         page.replace_editor_text(self.body_loc, self.sync_note.body)
         page.save_note_edit(self.sync_note)
-        rows = _tag_rows(self.tagged, self.sync_note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.sync_note.record_id)
         assert len(rows) == 1
         assert rows[0].deleted_date is not None
 
@@ -174,7 +168,7 @@ class TestUserTagRules:
         page.click_edit_note_button(self.sync_note)
         page.enter_user_tag(self.body_loc, self.tagged)
         page.save_note_edit(self.sync_note)
-        rows = _tag_rows(self.tagged, self.sync_note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.sync_note.record_id)
         assert len(rows) == 2
         assert rows[0].deleted_date is None
         assert rows[1].deleted_date is not None
@@ -189,7 +183,7 @@ class TestUserTagRules:
             # The stored body ends with the tag, so match on the text typed before it.
             saved = next(c for c in boa_utils.get_note_comments(self.sync_note) if c.body.startswith(comment.body))
             comment.comment_id = saved.comment_id
-            rows = _tag_rows(self.tagged, comment.comment_id)
+            rows = boa_utils.get_user_tag_rows(self.tagged, comment.comment_id)
             assert len(rows) == 1
             assert rows[0].deleted_date is None
         self._switch_to_admin()
@@ -197,16 +191,16 @@ class TestUserTagRules:
         page.show_notes()
         page.expand_item(self.sync_note)
         page.delete_comment(self.sync_note, self.sync_comment)
-        assert all(t.deleted_date for t in _tag_rows(self.tagged, self.sync_comment.comment_id))
-        assert all(t.deleted_date is None for t in _tag_rows(self.tagged, self.kept_comment.comment_id))
+        assert all(t.deleted_date for t in boa_utils.get_user_tag_rows(self.tagged, self.sync_comment.comment_id))
+        assert all(t.deleted_date is None for t in boa_utils.get_user_tag_rows(self.tagged, self.kept_comment.comment_id))
 
     def test_delete_note_soft_deletes_tags(self):
         # Still the admin from the comment delete.
         self.student_page.delete_note(self.sync_note)
-        rows = _tag_rows(self.tagged, self.sync_note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.sync_note.record_id)
         assert len(rows) == 2
         assert all(t.deleted_date for t in rows)
-        assert all(t.deleted_date for t in _tag_rows(self.tagged, self.kept_comment.comment_id))
+        assert all(t.deleted_date for t in boa_utils.get_user_tag_rows(self.tagged, self.kept_comment.comment_id))
 
     def test_deleted_note_leaves_messages(self):
         page = self.notification_dashboard_page
@@ -230,7 +224,7 @@ class TestUserTagRules:
         # Check the tag really is in the saved draft, so "no rows" can't pass just because the tag never got typed.
         saved = _wait_for_saved_body(self.draft_note, f'@{self.tagged.uid}')
         assert saved.is_draft
-        assert _tag_rows(self.tagged, self.draft_note.record_id) == []
+        assert boa_utils.get_user_tag_rows(self.tagged, self.draft_note.record_id) == []
 
     def test_publish_draft_creates_tag(self):
         page = self.student_page
@@ -240,7 +234,7 @@ class TestUserTagRules:
         page.click_edit_note_button(self.draft_note)
         page.save_note_edit(self.draft_note)
         self.draft_note.is_draft = False
-        rows = _tag_rows(self.tagged, self.draft_note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.draft_note.record_id)
         assert len(rows) == 1
         assert rows[0].deleted_date is None
 
@@ -255,7 +249,7 @@ class TestUserTagRules:
         page.add_appt_comment_with_user_tag(self.appt, self.appt_comment, self.tagged)
         comment = next(c for c in boa_utils.get_appt_comments(self.appt) if c.body.startswith(self.appt_comment.body))
         self.appt_comment.comment_id = comment.comment_id
-        rows = _tag_rows(self.tagged, self.appt_comment.comment_id, 'comment')
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.appt_comment.comment_id, 'comment')
         assert len(rows) == 1
         assert rows[0].deleted_date is None
         self._switch_to_admin()
@@ -263,7 +257,7 @@ class TestUserTagRules:
         page.show_appts()
         page.expand_item(self.appt)
         page.delete_appt_comment(self.appt, self.appt_comment)
-        assert all(t.deleted_date for t in _tag_rows(self.tagged, self.appt_comment.comment_id, 'comment'))
+        assert all(t.deleted_date for t in boa_utils.get_user_tag_rows(self.tagged, self.appt_comment.comment_id, 'comment'))
         self._switch_to_writer()
 
     # INVALID-TAG WARNING AND RULES
@@ -328,7 +322,7 @@ class TestUserTagRules:
         assert page.wait_for_user_tag_warning(0) == []
         page.save_note_edit(self.private_note)
         self.private_note.is_private = True
-        rows = _tag_rows(self.tagged, self.private_note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, self.private_note.record_id)
         assert len(rows) == 1
         assert rows[0].deleted_date is not None
 
@@ -367,7 +361,7 @@ class TestUserTagRules:
         page.wait_for_element_and_click(page.user_tag_option_loc(self.tagged))
         page.click_save_new_note()
         page.set_new_note_id(note, self.student)
-        rows = _tag_rows(self.tagged, note.record_id)
+        rows = boa_utils.get_user_tag_rows(self.tagged, note.record_id)
         assert len(rows) == 1
         assert rows[0].deleted_date is None
 
@@ -382,7 +376,7 @@ class TestUserTagRules:
         assert not page.is_user_tag_dropdown_open()
         page.click_save_new_note()
         page.set_new_note_id(note, self.student)
-        assert _tag_rows(self.tagged, note.record_id) == []
+        assert boa_utils.get_user_tag_rows(self.tagged, note.record_id) == []
 
     def test_double_space_ends_tag(self):
         page = self.student_page
@@ -396,7 +390,7 @@ class TestUserTagRules:
         assert not page.is_user_tag_dropdown_open()
         page.click_save_new_note()
         page.set_new_note_id(note, self.student)
-        assert _tag_rows(self.tagged, note.record_id) == []
+        assert boa_utils.get_user_tag_rows(self.tagged, note.record_id) == []
 
     # TEMPLATES
 

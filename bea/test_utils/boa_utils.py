@@ -966,6 +966,48 @@ def get_all_user_tags(user):
     }) for row in results.mappings()]
 
 
+def get_user_tag_rows(user, object_id, object_type=None):
+    # Every user_tags row for this user on one note or comment, deleted ones included, newest first.
+    return [t for t in get_all_user_tags(user)
+            if t.object_id == str(object_id) and (object_type is None or t.object_type == object_type)]
+
+
+def can_access_advising_data(user):
+    sql = 'SELECT can_access_advising_data FROM authorized_users WHERE uid = :uid AND deleted_at IS NULL'
+    row = db.session.execute(text(sql), {'uid': user.uid}).mappings().first()
+    std_commit(allow_test_environment=True)
+    return bool(row and row['can_access_advising_data'])
+
+
+def is_advisor_or_director(user):
+    # Tag eligibility needs an advisor or director role in some department, on top of advising-data access.
+    sql = """SELECT 1
+               FROM university_dept_members m
+               JOIN authorized_users au ON au.id = m.authorized_user_id
+              WHERE au.uid = :uid
+                AND au.deleted_at IS NULL
+                AND m.role IN ('advisor', 'director')
+              LIMIT 1"""
+    row = db.session.execute(text(sql), {'uid': user.uid}).first()
+    std_commit(allow_test_environment=True)
+    return row is not None
+
+
+def is_active_peer_dept_member(user, peer_dept_id):
+    # Any active role in the peer department counts, whether peer advisor or manager.
+    sql = """SELECT 1
+               FROM peer_advising_department_members m
+               JOIN authorized_users au ON au.id = m.authorized_user_id
+              WHERE au.uid = :uid
+                AND m.peer_advising_department_id = :peer_dept_id
+                AND m.deleted_at IS NULL
+                AND au.deleted_at IS NULL
+              LIMIT 1"""
+    row = db.session.execute(text(sql), {'uid': user.uid, 'peer_dept_id': peer_dept_id}).first()
+    std_commit(allow_test_environment=True)
+    return row is not None
+
+
 def get_active_peer_advisor_manager():
     # Any active peer advising manager will do for tests that only need to open the peer template editor.
     sql = """SELECT au.uid

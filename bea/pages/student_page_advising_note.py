@@ -640,3 +640,10 @@ class StudentPageAdvisingNote(StudentPageTimeline, CreateNoteModal):
                     except AssertionError:
                         if row == rows[-1]:
                             return False
+
+    def notes_export_csv_rows(self, student):
+        # Every row of the CSV inside the notes zip that download_notes saved, for checks on single columns.
+        file_path = f'{utils.default_download_dir()}/{self.notes_export_zip_file_name(student)}'
+        with zipfile.ZipFile(file_path, 'r') as zip_file:
+            with zip_file.open(self.notes_export_csv_file_name(student)) as csv_file:
+                return list(csv.DictReader(TextIOWrapper(csv_file)))
