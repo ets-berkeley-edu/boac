@@ -288,11 +288,15 @@ const abandonAttempt = () => {
 }
 
 const correctAttributes = (toolbar) => {
-  const textbox = editor.value.ui.view.editable.element
-  if (textbox) {
-    textbox.setAttribute('aria-multiline', true)
-    textbox.setAttribute('id', `${ckElementId.value}-textbox`)
-  }
+  // The textbox's attributes go through the editing view: CKEditor re-renders the editable on every focus change and
+  // strips any DOM attribute its view doesn't know about, which would leave the label's "for" and the toolbar's
+  // aria-controls pointing at nothing.
+  const view = toRaw(editor.value).editing.view
+  view.change(writer => {
+    const root = view.document.getRoot()
+    writer.setAttribute('aria-multiline', 'true', root)
+    writer.setAttribute('id', `${ckElementId.value}-textbox`, root)
+  })
   toolbar.setAttribute('aria-label', `${props.label} editor`)
   toolbar.setAttribute('aria-controls', `${ckElementId.value}-textbox`)
   toolbar.setAttribute('tabindex', 0)
@@ -565,24 +569,30 @@ const refreshInvalidUserTagMarks = () => {
   }
 }
 
-// Ties the textbox to the warning, so a screen reader reading the editor also hears which tags must go.
+// Ties the textbox to the warning, so a screen reader reading the editor also hears which tags must go. Like syncTagAria,
+// this goes through the editing view: attributes set on the DOM directly are stripped the next time CKEditor re-renders
+// the editable, e.g. when the author clicks into it, while the warning stays up.
 const syncInvalidUserTagAria = () => {
-  const textbox = editor.value?.ui.view.editable.element
-  if (!textbox || !props.enableUserTags) {
+  if (!editor.value || !props.enableUserTags) {
     return
   }
-  const describedBy = (textbox.getAttribute('aria-describedby') || '').split(' ').filter(id => id && id !== userTagWarningId.value)
-  if (invalidUserTags.value.length) {
-    textbox.setAttribute('aria-describedby', [...describedBy, userTagWarningId.value].join(' '))
-    textbox.setAttribute('aria-invalid', 'true')
-  } else {
-    if (describedBy.length) {
-      textbox.setAttribute('aria-describedby', describedBy.join(' '))
+  const view = toRaw(editor.value).editing.view
+  view.change(writer => {
+    const root = view.document.getRoot()
+    // Keep any other ids in aria-describedby; only the warning's id is ours to add or drop.
+    const describedBy = (root.getAttribute('aria-describedby') || '').split(' ').filter(id => id && id !== userTagWarningId.value)
+    if (invalidUserTags.value.length) {
+      writer.setAttribute('aria-describedby', [...describedBy, userTagWarningId.value].join(' '), root)
+      writer.setAttribute('aria-invalid', 'true', root)
     } else {
-      textbox.removeAttribute('aria-describedby')
+      if (describedBy.length) {
+        writer.setAttribute('aria-describedby', describedBy.join(' '), root)
+      } else {
+        writer.removeAttribute('aria-describedby', root)
+      }
+      writer.removeAttribute('aria-invalid', root)
     }
-    textbox.removeAttribute('aria-invalid')
-  }
+  })
 }
 
 watch(invalidUserTags, () => {
