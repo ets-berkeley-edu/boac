@@ -87,9 +87,16 @@ class TestAuthUserSearch:
             self.pax_manifest_page.expand_user_row(test_auth_user)
             visible_depts = self.pax_manifest_page.visible_advisor_depts(test_auth_user)
             visible_depts.sort()
-            expected_depts = [d.value['name'] for d in test_auth_user.depts]
-            expected_depts.sort()
+            # The user list shows each university dept once. A peer advising membership shows up under its parent
+            # university dept, so that dept is expected even when the user has no university membership in it.
+            expected_depts = {d.value['name'] for d in test_auth_user.depts}
+            expected_depts.update(m.peer_advising_dept.value['parent'].value['name'] for m in test_auth_user.dept_memberships if m.peer_advising_dept)
+            utils.assert_equivalence(visible_depts, sorted(expected_depts))
             for memb in test_auth_user.dept_memberships:
+                # Peer advising memberships, and users with no department, come back from
+                # get_authorized_users() with no university dept. This check only covers university depts.
+                if not memb.dept:
+                    continue
                 memb_dept = memb.dept.value['code']
                 expected_roles = []
                 if memb.advisor_role == AdvisorRole.ADVISOR:
