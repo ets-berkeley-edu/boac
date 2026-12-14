@@ -81,8 +81,9 @@
     <div v-if="!isToggling && !loading">
       <h2 class="sr-only">Students</h2>
       <div class="mb-2 ml-4 mt-4">
+        <!-- Each student row has a group checkbox, so show the selector whenever any student is listed. Otherwise a lone student's checkbox has no Add button. -->
         <CuratedGroupSelector
-          v-if="size(section.students) > 1"
+          v-if="size(section.students)"
           :context-description="`Course ${section.displayName}`"
           domain="default"
           :students="section.students"

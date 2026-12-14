@@ -61,7 +61,7 @@ The router entry (`src/router.ts`, name `Course`) is a child of the `StandardLay
 | File | Role |
 |---|---|
 | `src/api/course.ts` | `getSection(termId, sectionId, offset, limit, featured)`. Sends `offset` and `limit` (default 50) when either is set, and `featured` when given |
-| `src/views/Course.vue` | Reads route params and query `u` (featured UID), `p` (page, default 1), `s` (per page, 50 or 100). Renders the header, `CuratedGroupSelector` (more than one student), top and bottom `Pagination`, and the 50/100 per-page toggle (shown when the total exceeds 50). Moves the featured student to the top, gives students without `enrollment` a placeholder `{canvasSites: []}`, calls `setPageTitle(displayName)` and `ga.course('view', ...)`. Paging pushes `p` with `updateWindowLocationParam` and reloads |
+| `src/views/Course.vue` | Reads route params and query `u` (featured UID), `p` (page, default 1), `s` (per page, 50 or 100). Renders the header, `CuratedGroupSelector` (when at least one student is listed), top and bottom `Pagination`, and the 50/100 per-page toggle (shown when the total exceeds 50). Moves the featured student to the top, gives students without `enrollment` a placeholder `{canvasSites: []}`, calls `setPageTitle(displayName)` and `ga.course('view', ...)`. Paging pushes `p` with `updateWindowLocationParam` and reloads |
 | `src/components/course/CourseStudents.vue` | The student table (`v-data-table`, all rows of the current page). Columns: select/avatar, student details, Course Site(s), Assignments Submitted, Assignment Grades, bCourses Activity, Mid, Final |
 | `StudentBoxplot.vue` (`src/components/student/`) | Highcharts boxplot used when a metric is `boxPlottable`; otherwise the raw score and max are shown as text |
 
