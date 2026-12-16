@@ -53,7 +53,10 @@ def archived_user_tags():
 @app.route('/api/user_tag/list')
 @advisor_or_peer_advisor_required
 def list_user_tags():
-    return tolerant_jsonify(_get_page_of_user_tags(archived=False, key='notifications'))
+    page = _get_page_of_user_tags(archived=False, key='notifications')
+    # The inbox shows a "New" count that follows its type filters, so it needs the unread count of each type.
+    page['myUnreadMessageCountByType'] = UserTag.get_unread_count_by_type(current_user.get_id())
+    return tolerant_jsonify(page)
 
 
 @app.route('/api/user_tags', methods=['PATCH'])
@@ -85,6 +88,7 @@ def update_user_tags():
         raise ResourceNotFoundError('User tag not found')
     return tolerant_jsonify({
         'myUnreadMessageCount': UserTag.get_unread_count(user_id),
+        'myUnreadMessageCountByType': UserTag.get_unread_count_by_type(user_id),
         'userTags': [user_tag.to_api_json() for user_tag in user_tags],
     })
 

@@ -277,6 +277,28 @@ class TestUserTag:
         UserTag.delete(user_id=user_id, object_id=unread.object_id, object_type='note')
         assert UserTag.get_unread_count(user_id) == 0
 
+    def test_get_unread_count_by_type(self, note, comment):
+        user_id = _user_id(l_s_advisor_uid)
+        assert UserTag.get_unread_count_by_type(user_id) == {'appointment': 0, 'eForm': 0, 'note': 0}
+        UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        # A tag in a note comment belongs to its note, so the note still counts once.
+        UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
+        eform_parent = CommentParent.find_or_create(parent_type='late_drop_eform', parent_id='user-tag-test-eform')
+        eform_comment = Comment.create(
+            comment_parent_id=eform_parent.id,
+            author_uid=coe_advisor_uid,
+            author_name='Test Author',
+            author_role='Advisor',
+            author_dept_codes=['COENG'],
+            body='An eForm comment that tags another advisor.',
+        )
+        eform_tag = UserTag.create(user_id=user_id, object_id=eform_comment.id, object_type='comment')
+        assert UserTag.get_unread_count_by_type(user_id) == {'appointment': 1, 'eForm': 1, 'note': 1}
+        eform_tag.read_by_user = True
+        db.session.flush()
+        assert UserTag.get_unread_count_by_type(user_id) == {'appointment': 1, 'eForm': 0, 'note': 1}
+
     def test_get_all_for_user(self, note, comment):
         user_id = _user_id(l_s_advisor_uid)
         other_user_id = _user_id(admin_uid)
