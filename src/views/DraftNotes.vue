@@ -1,6 +1,6 @@
 <template>
-  <div class="default-margins">
-    <h1 id="page-header" class="my-5">{{ currentUser.isAdmin ? 'Draft Notes' : 'My Draft Notes' }}</h1>
+  <div class="default-margins px-4 px-lg-6">
+    <h1 id="page-header" class="mb-5">{{ currentUser.isAdmin ? 'Draft Notes' : 'My Draft Notes' }}</h1>
     <div v-if="!contextStore.loading">
       <div v-if="size(myDraftNotes)">
         <div v-if="!currentUser.isAdmin" class="mb-4 mt-1">
@@ -10,7 +10,7 @@
           id="draft-notes-table"
           v-table-caption="tableCaption"
           :cell-props="data => {
-            const classes = ['font-size-16', 'vertical-baseline']
+            const classes = ['font-size-16', 'vertical-baseline', 'px-2', 'px-lg-4']
             if (data.column.key === 'subject') {
               classes.push('subject-cell')
             }
@@ -25,7 +25,7 @@
           :hide-default-header="isStacked"
           disable-sort
           :headers="headers"
-          :header-props="{class: 'data-table-header-cell', tabindex: undefined}"
+          :header-props="{class: 'data-table-header-cell px-2 px-lg-4', tabindex: undefined}"
           hide-default-footer
           hide-no-data
           :items="myDraftNotes || []"
@@ -59,7 +59,7 @@
             <div class="d-flex align-center flex-wrap subject-content">
               <span
                 v-if="item.author.uid !== currentUser.uid"
-                class="font-size-16"
+                class="font-size-16 line-clamp-2"
                 :class="{'demo-mode-blur': currentUser.inDemoMode}"
               >
                 <span :class="{'text-medium-emphasis': !trim(item.subject)}">
@@ -196,18 +196,18 @@ const headers = computed(() => {
   const isLg = vuetify.display.lgAndUp.value
 
   const cols = [
-    {align: 'start', key: 'student', title: 'Student', width: isLg ? 220 : 170},
-    {align: 'start', ariaLabel: 'S I D', key: 'sid', title: 'SID', width: isLg ? 150 : 120},
-    {align: 'start', key: 'subject', title: 'Subject'}
+    {align: 'start', key: 'student', title: 'Student', width: '25%'},
+    {align: 'start', ariaLabel: 'S I D', key: 'sid', title: 'SID', width: '8.5rem'},
+    {align: 'start', key: 'subject', title: 'Subject', width: '30%'}
   ]
 
   if (currentUser.isAdmin) {
-    cols.push({align: 'start', key: 'author', title: 'Author', width: isLg ? 200 : 160})
+    cols.push({align: 'start', key: 'author', title: 'Author', width: '25%'})
   }
 
   cols.push(
-    {align: 'start', key: 'updatedAt', title: 'Date', width: isLg ? 135 : 115},
-    {align: 'center', key: 'delete', title: 'Delete', width: isLg ? 100 : 84}
+    {align: 'start', key: 'updatedAt', title: 'Date', width: isLg ? '9.25rem' : '7rem'},
+    {align: 'center', key: 'delete', title: 'Delete', width: isLg ? '5.25rem' : '4.5rem'}
   )
 
   return cols
@@ -299,12 +299,6 @@ const reloadDraftNotes = () => {
   height: 2rem !important;
 }
 
-.data-table-header-cell {
-  font-size: 0.875rem;
-  font-weight: bold;
-  height: 2rem !important;
-}
-
 #draft-notes-table .v-table__wrapper {
   overflow-x: auto;
 }
@@ -350,16 +344,15 @@ const reloadDraftNotes = () => {
   display: block !important;
   width: 100% !important;
   text-align: left !important;
-  padding-top: 10px;
-  padding-bottom: 10px;
+  padding: 6px 16px !important;
 }
 
 #draft-notes-table.stacked-table .v-table__wrapper tbody tr > td::before {
   content: attr(data-label);
   display: block;
-  font-size: 0.75rem;
+  font-size: 0.875rem;
   font-weight: 700;
-  margin-bottom: 4px;
+  margin: 2px 0;
   opacity: 0.75;
 }
 

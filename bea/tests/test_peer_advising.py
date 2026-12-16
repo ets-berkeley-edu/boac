@@ -22,6 +22,7 @@ SOFTWARE AND ACCOMPANYING DOCUMENTATION, IF ANY, PROVIDED HEREUNDER IS PROVIDED
 "AS IS". REGENTS HAS NO OBLIGATION TO PROVIDE MAINTENANCE, SUPPORT, UPDATES,
 ENHANCEMENTS, OR MODIFICATIONS.
 """
+import html
 from datetime import datetime
 
 import pytest
@@ -557,7 +558,7 @@ class TestPAMCommentEdit:
         pam_in_ls_comment.body = f'L&S PAM comment {utils.get_test_identifier()}'
         self.student_page.add_comment(note_2_by_ls_peer, pam_in_ls_comment)
         comments = boa_utils.get_note_comments(note_2_by_ls_peer)
-        pam_in_ls_comment.comment_id = next(c.comment_id for c in comments if c.body == pam_in_ls_comment.body)
+        pam_in_ls_comment.comment_id = next(c.comment_id for c in comments if html.unescape(c.body) == pam_in_ls_comment.body)
 
     def test_ls_pam_can_edit_own_comment(self):
         assert self.student_page.is_present(self.student_page.comment_edit_button_loc(note_2_by_ls_peer, pam_in_ls_comment))
@@ -570,7 +571,7 @@ class TestPAMCommentEdit:
         pam_in_coe_comment.body = f'CoE PAM comment {utils.get_test_identifier()}'
         self.student_page.add_comment(note_2_by_ls_peer, pam_in_coe_comment)
         comments = boa_utils.get_note_comments(note_2_by_ls_peer)
-        pam_in_coe_comment.comment_id = next(c.comment_id for c in comments if c.body == pam_in_coe_comment.body)
+        pam_in_coe_comment.comment_id = next(c.comment_id for c in comments if html.unescape(c.body) == pam_in_coe_comment.body)
         assert self.student_page.is_present(self.student_page.comment_edit_button_loc(note_2_by_ls_peer, pam_in_coe_comment))
 
     def test_coe_pam_cannot_edit_ls_pam_comment(self):

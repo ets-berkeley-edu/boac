@@ -567,15 +567,6 @@ const updateNotification = (actionOption, notification) => {
 .context-menu-btn {
   margin-top: -0.125rem
 }
-/* Truncate to two lines with an ellipsis. */
-.line-clamp-2 {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  overflow: hidden;
-  overflow-wrap: anywhere;
-}
 .message-select-btn {
   color: inherit;
   font: inherit;
