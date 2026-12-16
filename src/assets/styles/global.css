@@ -306,6 +306,15 @@ div.highcharts-tooltip > span {
 .letter-spacing-normal {
   letter-spacing: normal;
 }
+/* Truncate to two lines with an ellipsis. */
+.line-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
 .line-height-1 {
   line-height: 1 !important;
 }
