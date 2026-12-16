@@ -44,6 +44,8 @@ loch_eform_id = 'eform-10096'
 loch_student_sid = '11667051'
 peer_advisor_uid = '1563405'
 peer_advisor_manager_uid = '3535'
+# The per-type unread counts for a user with nothing unread.
+NO_UNREAD = {'appointment': 0, 'eForm': 0, 'note': 0}
 
 
 @pytest.fixture
@@ -142,7 +144,7 @@ class TestListUserTags:
     def test_peer_advisor_no_user_tags(self, client, fake_auth):
         """Allows a peer advisor, and returns an empty list when nobody has tagged them."""
         fake_auth.login(peer_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'myUnreadMessageCountByType': NO_UNREAD}
 
     def test_peer_advisor(self, client, fake_auth, note):
         """Returns a peer advisor's tags on their department's peer notes, and nobody else's tags."""
@@ -162,7 +164,7 @@ class TestListUserTags:
     def test_no_user_tags(self, client, fake_auth):
         """Returns an empty list when nobody has tagged the current user."""
         fake_auth.login(coe_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'myUnreadMessageCountByType': NO_UNREAD}
 
     def test_list_user_tags(self, client, fake_auth, note, comment):
         """Returns one item per note, appointment or eForm the current user is tagged in, newest first."""
@@ -239,7 +241,7 @@ class TestListUserTags:
         assert _tag_ids(notifications) == [[user_tag.id]]
         assert notifications[0]['userTags'][0]['userId'] == _user_id(coe_advisor_uid)
         fake_auth.login(l_s_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'myUnreadMessageCountByType': NO_UNREAD}
 
     def test_note_with_comments(self, client, fake_auth, note):
         """A tag in a note carries the note with its comments."""
@@ -336,6 +338,24 @@ class TestListUserTags:
         assert [c['id'] for c in notification['object']['comments']] == [eform_comment.id]
         assert notification['object']['student']['sid'] == loch_student_sid
 
+    def test_unread_count_by_type(self, client, fake_auth, note, comment):
+        """Counts unread items of each type across all pages, leaving out read and archived items."""
+        user_id = _user_id(coe_advisor_uid)
+        UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        UserTag.create(user_id=user_id, object_id=comment.id, object_type='comment')
+        eform_comment = _create_comment(parent_type='late_drop_eform', parent_id=loch_eform_id)
+        UserTag.create(user_id=user_id, object_id=eform_comment.id, object_type='comment')
+        read_note = _create_note(author_uid=l_s_advisor_uid, author_dept_codes=['QCADV'])
+        read_tag = UserTag.create(user_id=user_id, object_id=read_note.id, object_type='note')
+        read_tag.read_by_user = True
+        archived_note = _create_note(author_uid=l_s_advisor_uid, author_dept_codes=['QCADV'])
+        _archive(UserTag.create(user_id=user_id, object_id=archived_note.id, object_type='note'))
+        db.session.flush()
+        fake_auth.login(coe_advisor_uid)
+        # A page of one item still counts every unread item.
+        api_json = self._api_list_user_tags(client, '?limit=1')
+        assert api_json['myUnreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
+
     def test_object_not_found(self, client, fake_auth):
         """Returns a null object when the appointment a comment is on isn't in the data loch."""
         orphan_comment = _create_comment(parent_type='appointment', parent_id='user-tag-api-test-missing-appointment')
@@ -366,7 +386,12 @@ class TestListUserTags:
         ]
         assert all(page['pageSize'] == 2 for page in pages)
         assert all(page['totalCount'] == 5 for page in pages)
-        assert self._api_list_user_tags(client, '?offset=6&limit=2') == {'notifications': [], 'pageSize': 2, 'totalCount': 5}
+        assert self._api_list_user_tags(client, '?offset=6&limit=2') == {
+            'notifications': [],
+            'pageSize': 2,
+            'totalCount': 5,
+            'myUnreadMessageCountByType': {**NO_UNREAD, 'note': 5},
+        }
 
     def test_invalid_page_params(self, client, fake_auth):
         """Rejects a limit or offset that isn't an integer, a negative offset, and a limit outside 1 to 100."""
@@ -612,6 +637,16 @@ class TestUpdateUserTags:
         fake_auth.login(coe_advisor_uid)
         assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})['myUnreadMessageCount'] == 1
         assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': False})['myUnreadMessageCount'] == 2
+
+    def test_unread_count_by_type(self, client, fake_auth, note, comment):
+        """Returns the unread count of each type, so the inbox's New label can follow its filters."""
+        note_tag = self._create_tag(coe_advisor_uid, note)
+        UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=comment.id, object_type='comment')
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_update_user_tags(client, {'ids': [note_tag.id], 'readByUser': True})
+        assert api_json['myUnreadMessageCountByType'] == {**NO_UNREAD, 'appointment': 1}
+        api_json = self._api_update_user_tags(client, {'ids': [note_tag.id], 'readByUser': False})
+        assert api_json['myUnreadMessageCountByType'] == {**NO_UNREAD, 'appointment': 1, 'note': 1}
 
     def test_archive_and_unarchive(self, client, fake_auth, note):
         """Moves an item between the list and the archived list, and keeps archived items out of the unread count."""

@@ -33,7 +33,8 @@ from boac.models.base import Base
 
 # The user's active tags grouped by the record they sit in. A tag in a note or a note comment belongs to the top-level
 # note, and a tag in an appointment or eForm comment belongs to its comment_parents row. A tag whose note or comment
-# row is gone stays in a group of its own.
+# row is gone stays in a group of its own, with no message_type. message_type matches the frontend's object.type
+# values, so the /messages page can filter its counts the same way it filters its list.
 _GROUPS_SQL = """
     SELECT * FROM (
         SELECT
@@ -41,10 +42,18 @@ _GROUPS_SQL = """
             BOOL_AND(t.archived_by_user) AS archived_by_user,
             BOOL_AND(t.read_by_user) AS read_by_user,
             MAX(t.created_at) AS latest_created_at,
-            MAX(t.id) AS latest_id
+            MAX(t.id) AS latest_id,
+            MAX(
+                CASE
+                    WHEN n.id IS NOT NULL THEN 'note'
+                    WHEN cp.parent_type = 'appointment' THEN 'appointment'
+                    WHEN cp.id IS NOT NULL THEN 'eForm'
+                END
+            ) AS message_type
         FROM user_tags t
         LEFT JOIN notes n ON t.object_type = 'note' AND n.id = t.object_id
         LEFT JOIN comments c ON t.object_type = 'comment' AND c.id = t.object_id
+        LEFT JOIN comment_parents cp ON cp.id = c.comment_parent_id
         WHERE t.user_id = :user_id AND t.deleted_at IS NULL
         GROUP BY COALESCE(
             'note-' || COALESCE(n.parent_note_id, n.id),
@@ -53,6 +62,9 @@ _GROUPS_SQL = """
         )
     ) AS user_tag_groups
 """
+
+# The kinds of record a user can be tagged in, as the /messages page names them.
+MESSAGE_TYPES = ('appointment', 'eForm', 'note')
 
 user_tag_object_type_enum = ENUM(
     'note',
@@ -231,6 +243,18 @@ class UserTag(Base):
         # Counts inbox groups, to match the /messages list: one per note, appointment or eForm with any unread tag.
         sql = f'SELECT COUNT(*) FROM ({_GROUPS_SQL} WHERE archived_by_user IS FALSE AND read_by_user IS FALSE) AS g'
         return db.session.execute(text(sql), {'user_id': user_id}).scalar()
+
+    @classmethod
+    def get_unread_count_by_type(cls, user_id):
+        # The same inbox groups as get_unread_count, split by message type so the /messages page's "New" label can
+        # follow its type filters. Every type is present, with zero when the user has nothing unread of that type.
+        sql = f"""
+            SELECT message_type, COUNT(*) AS unread_count
+            FROM ({_GROUPS_SQL} WHERE archived_by_user IS FALSE AND read_by_user IS FALSE) AS g
+            WHERE message_type IS NOT NULL
+            GROUP BY message_type"""
+        rows = db.session.execute(text(sql), {'user_id': user_id}).mappings().all()
+        return {**dict.fromkeys(MESSAGE_TYPES, 0), **{row['message_type']: row['unread_count'] for row in rows}}
 
     @classmethod
     def strip_tags_for_search(cls, body):

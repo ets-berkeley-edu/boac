@@ -28,9 +28,9 @@
               v-if="!showingArchive && !isLoading"
               id="notifications-unread-count"
               class="notifications-count"
-              :class="{'font-weight-bold': currentUser.myUnreadMessageCount}"
+              :class="{'font-weight-bold': newMessageCount}"
             >
-              {{ currentUser.myUnreadMessageCount }} New
+              {{ newMessageCount }} New
             </span>
             <span
               v-if="showingArchive && !isLoading"
@@ -275,7 +275,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {DateTime} from 'luxon'
-import {every, filter, find, findIndex, get, includes, intersection, isEmpty, keyBy, last, map, noop, orderBy, reject, size, trim} from 'lodash'
+import {every, filter, find, findIndex, get, includes, intersection, isEmpty, keyBy, last, map, noop, orderBy, reject, size, sumBy, trim} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
 import AcademicTimelineCategory from '@/components/student/profile/academic-timeline/AcademicTimelineCategory.vue'
 import AdvisingAppointment from '@/components/appointment/AdvisingAppointment'
@@ -307,6 +307,16 @@ const inboxPage = ref({loaded: 0, total: 0})
 const isFetchingMore = ref(false)
 const isLoading = ref(false)
 const isSaving = ref(false)
+// The "New" label follows the filters, counting unread messages of the selected types across every page, loaded or not.
+const newMessageCount = computed(() => {
+  if (includes(filtersApplied.value, 'read')) {
+    return 0
+  }
+  const typeFilters = intersection(filtersApplied.value, Object.keys(MESSAGE_TYPES))
+  return isEmpty(typeFilters)
+    ? currentUser.myUnreadMessageCount
+    : sumBy(typeFilters, type => get(unreadCountByType.value, type, 0))
+})
 const notifications = ref(undefined)
 const pageSize = ref(10)
 const selectedNotification = ref(undefined)
@@ -314,6 +324,7 @@ const selectedMessage = computed(() => get(selectedNotification.value, 'object')
 const selectedMessageAuthor = computed(() => get(selectedMessage.value, 'author') || get(selectedMessage.value, 'advisor'))
 const showingArchive = ref(false)
 const totalCount = computed(() => showingArchive.value ? archivePage.value.total : inboxPage.value.total)
+const unreadCountByType = ref<Record<string, number>>({})
 
 const MESSAGE_TYPES = {
   appointment: {name: 'Appointment'},
@@ -354,6 +365,7 @@ const applyUpdatedTags = (notification, data) => {
   notification.archivedByUser = every(notification.userTags, 'archivedByUser')
   notification.readByUser = every(notification.userTags, 'readByUser')
   currentUser.myUnreadMessageCount = data.myUnreadMessageCount
+  unreadCountByType.value = data.myUnreadMessageCountByType
 }
 
 const authorName = notification => {
@@ -505,6 +517,7 @@ const refreshList = () => {
     notifications.value = filter(data.notifications, 'object')
     inboxPage.value = {loaded: size(data.notifications), total: data.totalCount}
     pageSize.value = data.pageSize
+    unreadCountByType.value = data.myUnreadMessageCountByType
     if (selectedNotification.value) {
       selectedNotification.value = find(notifications.value, isSelected)
     }
