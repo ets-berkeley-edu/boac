@@ -47,6 +47,8 @@ peer_advisor_manager_uid = '3535'
 # The per-type unread counts for a user with nothing unread.
 NO_UNREAD = {'appointment': 0, 'eForm': 0, 'note': 0}
 
+INVALID_FILTER_QUERIES = ('?readState=foo', '?readState=', '?messageTypes=foo', '?messageTypes=', '?messageTypes=note,foo')
+
 
 @pytest.fixture
 def note(app):
@@ -125,6 +127,27 @@ def _create_note_tags(count, archived=False):
             _archive(tag)
         tags.append(tag)
     return list(reversed(tags))
+
+
+def _create_tags_of_each_type(archived=False):
+    # The note is tagged in one of its comments, which still makes the message a note.
+    user_id = _user_id(coe_advisor_uid)
+    note_comment = _create_note_comment(_create_note(author_uid=l_s_advisor_uid, author_dept_codes=['QCADV']))
+    appointment_comment = _create_comment(parent_type='appointment', parent_id=loch_appointment_id)
+    eform_comment = _create_comment(parent_type='late_drop_eform', parent_id=loch_eform_id)
+    tags = {
+        'note': UserTag.create(user_id=user_id, object_id=note_comment.id, object_type='note'),
+        'appointment': UserTag.create(user_id=user_id, object_id=appointment_comment.id, object_type='comment'),
+        'eForm': UserTag.create(user_id=user_id, object_id=eform_comment.id, object_type='comment'),
+    }
+    if archived:
+        for tag in tags.values():
+            _archive(tag)
+    return tags
+
+
+def _mark_read(*user_tags):
+    UserTag.update_flags([t.id for t in user_tags], user_tags[0].user_id, read_by_user=True)
 
 
 @pytest.mark.usefixtures('db_session')
@@ -355,6 +378,10 @@ class TestListUserTags:
         # A page of one item still counts every unread item.
         api_json = self._api_list_user_tags(client, '?limit=1')
         assert api_json['myUnreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
+        # The list's own filters don't change the counts. The page needs every type to label any filter choice.
+        api_json = self._api_list_user_tags(client, '?messageTypes=note&readState=read')
+        assert api_json['totalCount'] == 1
+        assert api_json['myUnreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
 
     def test_object_not_found(self, client, fake_auth):
         """Returns a null object when the appointment a comment is on isn't in the data loch."""
@@ -400,6 +427,76 @@ class TestListUserTags:
             self._api_list_user_tags(client, query, expected_status_code=400)
         # The largest page size allowed comes back as the page size.
         assert self._api_list_user_tags(client, '?limit=100')['pageSize'] == 100
+
+    def test_unread_filter_finds_older_messages(self, client, fake_auth):
+        """Finds an unread message that is older than a full page of read ones, and counts only unread messages."""
+        tags = _create_note_tags(12)
+        _mark_read(*tags[:10])
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_list_user_tags(client, '?readState=unread')
+        assert _tag_ids(api_json['notifications']) == [[tags[10].id], [tags[11].id]]
+        assert api_json['totalCount'] == 2
+        # The filtered total agrees with the "N New" count in the page header.
+        assert api_json['totalCount'] == client.get('/api/profile/my').json['myUnreadMessageCount']
+
+    def test_read_filter(self, client, fake_auth):
+        """Returns only read messages."""
+        tags = _create_note_tags(3)
+        _mark_read(tags[2])
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_list_user_tags(client, '?readState=read')
+        assert _tag_ids(api_json['notifications']) == [[tags[2].id]]
+        assert api_json['totalCount'] == 1
+
+    def test_partly_read_message_is_unread(self, client, fake_auth, note):
+        """A message with one unread tag left matches the unread filter, with all of its tags, and not the read filter."""
+        user_id = _user_id(coe_advisor_uid)
+        note_tag = UserTag.create(user_id=user_id, object_id=note.id, object_type='note')
+        comment_tag = UserTag.create(user_id=user_id, object_id=_create_note_comment(note).id, object_type='note')
+        _mark_read(note_tag)
+        fake_auth.login(coe_advisor_uid)
+        assert _tag_ids(self._api_list_user_tags(client, '?readState=unread')['notifications']) == [[comment_tag.id, note_tag.id]]
+        assert self._api_list_user_tags(client, '?readState=read') == {
+            'notifications': [],
+            'pageSize': 10,
+            'totalCount': 0,
+            'myUnreadMessageCountByType': {**NO_UNREAD, 'note': 1},
+        }
+
+    @pytest.mark.parametrize('message_types', [['note'], ['appointment'], ['eForm'], ['eForm', 'note']])
+    def test_message_type_filter(self, client, fake_auth, message_types):
+        """Returns only messages of the requested types."""
+        tags = _create_tags_of_each_type()
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_list_user_tags(client, f'?messageTypes={",".join(message_types)}')
+        assert _tag_ids(api_json['notifications']) == [[tags[message_type].id] for message_type in message_types]
+        assert [n['object']['type'] for n in api_json['notifications']] == message_types
+        assert api_json['totalCount'] == len(message_types)
+
+    def test_read_state_and_message_type_filters_together(self, client, fake_auth):
+        """Returns only messages that match both filters."""
+        tags = _create_tags_of_each_type()
+        _mark_read(tags['note'])
+        fake_auth.login(coe_advisor_uid)
+        api_json = self._api_list_user_tags(client, '?readState=unread&messageTypes=note,appointment')
+        assert _tag_ids(api_json['notifications']) == [[tags['appointment'].id]]
+        assert api_json['totalCount'] == 1
+
+    def test_filtered_pages(self, client, fake_auth):
+        """Pages cover every matching message once, with the offset counted in matching messages."""
+        tags = _create_note_tags(6)
+        # Every other message is read, so each page has to skip some.
+        _mark_read(*tags[::2])
+        fake_auth.login(coe_advisor_uid)
+        pages = [self._api_list_user_tags(client, f'?readState=unread&offset={offset}&limit=2') for offset in (0, 2)]
+        assert [_tag_ids(page['notifications']) for page in pages] == [[[tags[1].id], [tags[3].id]], [[tags[5].id]]]
+        assert all(page['totalCount'] == 3 for page in pages)
+
+    def test_invalid_filters(self, client, fake_auth):
+        """Rejects a read state or message type that isn't on the allow-list."""
+        fake_auth.login(coe_advisor_uid)
+        for query in INVALID_FILTER_QUERIES:
+            self._api_list_user_tags(client, query, expected_status_code=400)
 
     def test_admin(self, client, fake_auth, note):
         """Admin users can list their own tags."""
@@ -524,6 +621,31 @@ class TestArchivedUserTags:
         for query in ('?limit=foo', '?offset=foo', '?offset=-1', '?limit=0', '?limit=101'):
             self._api_archived_user_tags(client, query, expected_status_code=400)
         assert self._api_archived_user_tags(client, '?limit=100')['pageSize'] == 100
+
+    def test_message_type_filter(self, client, fake_auth):
+        """Returns only archived messages of the requested types, and counts only those."""
+        _create_tags_of_each_type()
+        fake_auth.login(coe_advisor_uid)
+        assert self._api_archived_user_tags(client, '?messageTypes=note') == {'archived': [], 'pageSize': 10, 'totalCount': 0}
+        archived_tags = _create_note_tags(3, archived=True)
+        api_json = self._api_archived_user_tags(client, '?messageTypes=note&limit=2')
+        assert _tag_ids(api_json['archived']) == [[t.id] for t in archived_tags[:2]]
+        assert api_json['totalCount'] == 3
+        assert self._api_archived_user_tags(client, '?messageTypes=appointment,eForm')['totalCount'] == 0
+
+    def test_read_state_filter(self, client, fake_auth):
+        """Filters archived messages by read state too."""
+        tags = _create_tags_of_each_type(archived=True)
+        _mark_read(tags['note'])
+        fake_auth.login(coe_advisor_uid)
+        assert _tag_ids(self._api_archived_user_tags(client, '?readState=read')['archived']) == [[tags['note'].id]]
+        assert self._api_archived_user_tags(client, '?readState=unread')['totalCount'] == 2
+
+    def test_invalid_filters(self, client, fake_auth):
+        """Rejects a read state or message type that isn't on the allow-list."""
+        fake_auth.login(coe_advisor_uid)
+        for query in INVALID_FILTER_QUERIES:
+            self._api_archived_user_tags(client, query, expected_status_code=400)
 
     def test_admin(self, client, fake_auth, note):
         """Admin users can list their own archived tags."""

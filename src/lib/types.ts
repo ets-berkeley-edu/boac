@@ -431,3 +431,9 @@ export type TermEnrollment = {
   termName: string,
   enrollments: Enrollment[]
 }
+
+// The /messages filters. A filter that is left out matches every message.
+export type UserTagFilters = {
+  messageTypes?: string[],
+  readState?: 'read' | 'unread'
+}
