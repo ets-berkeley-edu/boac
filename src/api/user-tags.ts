@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type {InvalidUserTag, TagContext, TaggableUser} from '@/lib/types'
+import type {InvalidUserTag, TagContext, TaggableUser, UserTagFilters} from '@/lib/types'
 import utils from '@/api/api-utils'
 
 export function archiveUserTags(userTagIds: number[]) {
@@ -13,14 +13,19 @@ export function findTaggableUsers(snippet: string, context: TagContext): Promise
   return axios.post(url, {snippet, ...context}).then(response => response.data)
 }
 
-export function getArchivedUserTags(offset: number = 0, limit: number = 10) {
-  const url: string = `${utils.apiBaseUrl()}/api/user_tag/archived?offset=${offset}&limit=${limit}`
-  return axios.get(url).then(response => response.data)
+export function getArchivedUserTags(offset: number = 0, limit: number = 10, filters: UserTagFilters = {}) {
+  return getPageOfUserTags('archived', offset, limit, filters)
 }
 
-export function listUserTags(offset: number = 0, limit: number = 10) {
-  const url: string = `${utils.apiBaseUrl()}/api/user_tag/list?offset=${offset}&limit=${limit}`
-  return axios.get(url).then(response => response.data)
+function getPageOfUserTags(path: string, offset: number, limit: number, {messageTypes, readState}: UserTagFilters) {
+  const url: string = `${utils.apiBaseUrl()}/api/user_tag/${path}`
+  // Axios leaves out undefined params, and the backend reads a missing filter as "everything".
+  const params = {limit, messageTypes: messageTypes?.join(',') || undefined, offset, readState}
+  return axios.get(url, {params}).then(response => response.data)
+}
+
+export function listUserTags(offset: number = 0, limit: number = 10, filters: UserTagFilters = {}) {
+  return getPageOfUserTags('list', offset, limit, filters)
 }
 
 export function markUserTagsRead(userTagIds: number[]) {

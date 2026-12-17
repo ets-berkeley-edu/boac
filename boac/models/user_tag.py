@@ -33,8 +33,9 @@ from boac.models.base import Base
 
 # The user's active tags grouped by the record they sit in. A tag in a note or a note comment belongs to the top-level
 # note, and a tag in an appointment or eForm comment belongs to its comment_parents row. A tag whose note or comment
-# row is gone stays in a group of its own, with no message_type. message_type matches the frontend's object.type
-# values, so the /messages page can filter its counts the same way it filters its list.
+# row is gone stays in a group of its own, with no message_type, so no message type filter matches it. Every tag in a
+# group has the same message_type, so MAX only picks that value. message_type matches the frontend's object.type values,
+# so the /messages page can filter its counts the same way it filters its list.
 _GROUPS_SQL = """
     SELECT * FROM (
         SELECT
@@ -208,20 +209,19 @@ class UserTag(Base):
         ).order_by(cls.created_at.desc(), cls.id.desc()).all()
 
     @classmethod
-    def get_groups_for_user(cls, user_id, archived=False, limit=10, offset=0):
+    def get_groups_for_user(cls, user_id, archived=False, limit=10, offset=0, message_types=None, read_by_user=None):
         """Return a page of the user's tags grouped by the note, appointment or eForm they sit in, newest group first.
 
         Each group is a dict of user_tags (newest first), read_by_user and archived_by_user. A group counts as read only
         when all its tags are read, and as archived only when all its tags are archived, so a new mention brings it back.
+        Pass message_types (from MESSAGE_TYPES) or read_by_user to keep only matching groups.
         """
+        criteria, params = _group_criteria(user_id, archived, message_types, read_by_user)
         sql = f"""{_GROUPS_SQL}
-            WHERE archived_by_user = :archived
+            WHERE {criteria}
             ORDER BY latest_created_at DESC, latest_id DESC
             OFFSET :offset LIMIT :limit"""
-        rows = db.session.execute(
-            text(sql),
-            {'archived': archived, 'limit': limit, 'offset': offset, 'user_id': user_id},
-        ).mappings().all()
+        rows = db.session.execute(text(sql), {**params, 'limit': limit, 'offset': offset}).mappings().all()
         tag_ids = [tag_id for row in rows for tag_id in row['user_tag_ids']]
         tags_by_id = {t.id: t for t in cls.query.filter(cls.id.in_(tag_ids)).all()} if tag_ids else {}
         return [
@@ -234,9 +234,10 @@ class UserTag(Base):
         ]
 
     @classmethod
-    def count_groups_for_user(cls, user_id, archived=False):
-        sql = f'SELECT COUNT(*) FROM ({_GROUPS_SQL} WHERE archived_by_user = :archived) AS g'
-        return db.session.execute(text(sql), {'archived': archived, 'user_id': user_id}).scalar()
+    def count_groups_for_user(cls, user_id, archived=False, message_types=None, read_by_user=None):
+        criteria, params = _group_criteria(user_id, archived, message_types, read_by_user)
+        sql = f'SELECT COUNT(*) FROM ({_GROUPS_SQL} WHERE {criteria}) AS g'
+        return db.session.execute(text(sql), params).scalar()
 
     @classmethod
     def get_unread_count(cls, user_id):
@@ -277,6 +278,20 @@ class UserTag(Base):
             'createdAt': to_iso_format(self.created_at),
             'updatedAt': to_iso_format(self.updated_at),
         }
+
+
+def _group_criteria(user_id, archived, message_types, read_by_user):
+    # The page query and its count share these criteria, so the total always describes the filtered list. The SQL is made
+    # of fixed strings only, and every value is a bound parameter.
+    criteria = ['archived_by_user = :archived']
+    params = {'archived': archived, 'user_id': user_id}
+    if message_types:
+        criteria.append('message_type = ANY(:message_types)')
+        params['message_types'] = list(message_types)
+    if read_by_user is not None:
+        criteria.append('read_by_user = :read_by_user')
+        params['read_by_user'] = read_by_user
+    return ' AND '.join(criteria), params
 
 
 def _validate_object_type(object_type):

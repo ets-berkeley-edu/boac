@@ -48,16 +48,15 @@
             size="x-small"
           />
           <p
-            v-if="!isLoading && size(notifications) && !size(filteredNotifications)"
+            v-if="!isLoading && isVisibleListEmpty && (hasActiveFilters || showingArchive)"
             id="no-messages-match-filters"
             class="pl-2 py-2 text-medium-emphasis"
           >
-            <span v-if="!showingArchive">No messages match the selected filters</span>
-            <span v-if="showingArchive">No archived messages</span>
+            {{ hasActiveFilters ? 'No messages match the selected filters' : 'No archived messages' }}
           </p>
-          <ul v-if="!isLoading && size(filteredNotifications)">
+          <ul v-if="!isLoading && size(visibleNotifications)">
             <li
-              v-for="notification in filteredNotifications"
+              v-for="notification in visibleNotifications"
               :key="messageKey(notification)"
               class="border-b-sm list-no-bullets"
               :class="{
@@ -136,7 +135,7 @@
               </div>
             </li>
           </ul>
-          <div v-if="!isLoading && totalCount > pageSize" class="py-2 text-center">
+          <div v-if="!isLoading && (hasMorePages || totalCount > pageSize)" class="py-2 text-center">
             <v-tooltip
               id="show-more-tooltip"
               aria-roledescription="tooltip"
@@ -144,7 +143,7 @@
               content-class="bg-white elevation-1 text-primary"
               eager
               open-delay="200"
-              :text="trim(`${hasMorePages ? '' : 'All messages loaded.'} Showing ${size(filteredNotifications)} of ${totalCount}`)"
+              :text="trim(`${hasMorePages ? '' : 'All messages loaded.'} Showing ${size(visibleNotifications)} of ${totalCount}`)"
             >
               <template #activator="{props}">
                 <v-btn
@@ -173,7 +172,7 @@
       >
         <section id="message-detail" aria-labelledby="detail-header" class="message-detail pl-md-6">
           <h2 v-if="!selectedNotification && !isLoading" id="detail-header" class="font-size-20 font-weight-regular text-medium-emphasis">
-            No messages {{ size(filteredNotifications) ? 'selected' : '' }}
+            No messages {{ isVisibleListEmpty ? '' : 'selected' }}
           </h2>
           <div v-if="selectedMessage">
             <div class="message-title">
@@ -275,7 +274,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {DateTime} from 'luxon'
-import {every, filter, find, findIndex, get, includes, intersection, isEmpty, keyBy, last, map, noop, orderBy, reject, size, sumBy, trim} from 'lodash'
+import {every, filter, find, findIndex, get, includes, intersection, isEmpty, isEqual, keyBy, keys, last, map, noop, orderBy, pick, reject, size, sumBy, trim} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
 import AcademicTimelineCategory from '@/components/student/profile/academic-timeline/AcademicTimelineCategory.vue'
 import AdvisingAppointment from '@/components/appointment/AdvisingAppointment'
@@ -292,13 +291,15 @@ import {useContextStore} from '@/stores/context'
 const contextStore = useContextStore()
 const currentUser = contextStore.currentUser
 
+// The filters sent to the server. The archive has no read-state filter.
+const activeFilters = computed(() => ({
+  messageTypes: intersection(keys(MESSAGE_TYPES), filtersApplied.value),
+  readState: showingArchive.value ? undefined : find(READ_STATES, state => includes(filtersApplied.value, state))
+}))
 const archivePage = ref({loaded: 0, total: 0})
 const archivedNotifications = ref(undefined)
 const filtersApplied = ref<string[]>(['all'])
-const filteredNotifications = computed(() => {
-  const visibleNotifications = showingArchive.value ? archivedNotifications.value : notifications.value
-  return filter(visibleNotifications, matchesFilters)
-})
+const hasActiveFilters = computed(() => !!activeFilters.value.readState || !isEmpty(activeFilters.value.messageTypes))
 const hasMorePages = computed(() => {
   const page = showingArchive.value ? archivePage.value : inboxPage.value
   return page.loaded < page.total
@@ -307,6 +308,8 @@ const inboxPage = ref({loaded: 0, total: 0})
 const isFetchingMore = ref(false)
 const isLoading = ref(false)
 const isSaving = ref(false)
+// While more pages are left, an empty list doesn't mean there are no messages.
+const isVisibleListEmpty = computed(() => !!visibleNotifications.value && !size(visibleNotifications.value) && !hasMorePages.value)
 // The "New" label follows the filters, counting unread messages of the selected types across every page, loaded or not.
 const newMessageCount = computed(() => {
   if (includes(filtersApplied.value, 'read')) {
@@ -325,6 +328,7 @@ const selectedMessageAuthor = computed(() => get(selectedMessage.value, 'author'
 const showingArchive = ref(false)
 const totalCount = computed(() => showingArchive.value ? archivePage.value.total : inboxPage.value.total)
 const unreadCountByType = ref<Record<string, number>>({})
+const visibleNotifications = computed(() => showingArchive.value ? archivedNotifications.value : notifications.value)
 
 const MESSAGE_TYPES = {
   appointment: {name: 'Appointment'},
@@ -337,12 +341,17 @@ const NOTIFICATION_ACTIONS = {
   unarchive: {execute: unarchiveUserTags, announcement: 'Message moved out of the archive'},
   unread: {execute: markUserTagsUnread, announcement: 'Message marked unread'}
 }
+const READ_STATES = ['read', 'unread'] as const
 const TODAY = DateTime.now()
+
+// Each list request gets the next id. A response is used only if its request is still the latest one, so a slow reply for
+// old filters can't overwrite a newer list.
+let latestRequestId = 0
 
 contextStore.loadingStart()
 
 onMounted(() => {
-  refreshList().then(() => {
+  loadList().then(() => {
     contextStore.loadingComplete()
   })
   contextStore.setEventHandler('comment-added', onSaveComment)
@@ -352,11 +361,25 @@ onMounted(() => {
 
 onUnmounted(() => contextStore.removeEventHandler('note-updated'))
 
-watch(filtersApplied, () => {
-  if (selectedNotification.value && !includes(filteredNotifications.value, selectedNotification.value)) {
-    selectedNotification.value = undefined
+watch([activeFilters, showingArchive], ([filters, isArchive], [previousFilters, wasArchive]) => {
+  const haveFiltersChanged = !isEqual(filters, previousFilters)
+  if (!haveFiltersChanged && isArchive === wasArchive) {
+    return
   }
-  alertScreenReader(`Showing ${pluralize('message', size(filteredNotifications.value))}`)
+  if (haveFiltersChanged) {
+    clearLists()
+    if (selectedNotification.value && !matchesFilters(selectedNotification.value)) {
+      selectedNotification.value = undefined
+    }
+  }
+  // A list already loaded with these filters is shown as it is when the user switches back to it.
+  if (!visibleNotifications.value) {
+    loadList().then(isLatest => {
+      if (isLatest) {
+        alertScreenReader(`Showing ${pluralize('message', size(visibleNotifications.value))}`)
+      }
+    })
+  }
 })
 
 const applyUpdatedTags = (notification, data) => {
@@ -376,6 +399,12 @@ const authorName = notification => {
   return get(mention, 'author.name') || get(message, 'author.name') || get(message, 'advisor.name')
 }
 
+const clearLists = () => {
+  // Both lists always hold results for the current filters, so they are dropped together and fetched again when shown.
+  archivedNotifications.value = undefined
+  notifications.value = undefined
+}
+
 const commentsEnabled = message => {
   return includes(['appointment', 'eForm'], message.type) || (message.type === 'note' && !message.legacySource)
 }
@@ -393,6 +422,12 @@ const dateOrTime = isoDate => {
   return localDate.toFormat(format)
 }
 
+const focusNeighbor = (index, options = {}) => {
+  // After an item leaves the visible list, focus moves to the item that took its place, or to the one before it.
+  const neighbor = get(visibleNotifications.value, index) || get(visibleNotifications.value, index - 1)
+  putFocusNextTick(neighbor ? `${messageKey(neighbor)}-select-btn` : 'toggle-archive-btn', options)
+}
+
 const getAllowedActions = notification => {
   if (notification.archivedByUser) {
     return [{title: 'Unarchive', value: 'unarchive'}]
@@ -401,6 +436,12 @@ const getAllowedActions = notification => {
     {title: 'Archive', value: 'archive'},
     notification.readByUser ? {title: 'Mark Unread', value: 'unread'} : {title: 'Mark Read', value: 'read'}
   ]
+}
+
+const getVisibleList = () => {
+  return showingArchive.value
+    ? {fetchPage: getArchivedUserTags, key: 'archived', list: archivedNotifications, page: archivePage}
+    : {fetchPage: listUserTags, key: 'notifications', list: notifications, page: inboxPage}
 }
 
 const isNewer = (a, b) => a.createdAt > b.createdAt || (a.createdAt === b.createdAt && newestTagId(a) > newestTagId(b))
@@ -413,18 +454,38 @@ const isNewestTagInRecord = notification => {
 
 const isSelected = notification => !!selectedNotification.value && messageKey(selectedNotification.value) === messageKey(notification)
 
-const matchesFilters = message => {
-  if (includes(filtersApplied.value, 'all')) {
-    return true
-  }
-  if (includes(filtersApplied.value, 'read') && !message.readByUser) {
-    return false
-  }
-  if (includes(filtersApplied.value, 'unread') && message.readByUser) {
-    return false
-  }
-  const typeFilters = intersection(filtersApplied.value, Object.keys(MESSAGE_TYPES))
-  return isEmpty(typeFilters) || includes(typeFilters, message.object.type)
+const loadList = () => {
+  // Fetches the first page of the visible list. Resolves to false if a newer request replaced this one.
+  const {fetchPage, key, list, page} = getVisibleList()
+  const requestId = ++latestRequestId
+  const isLatest = () => requestId === latestRequestId
+  isFetchingMore.value = false
+  isLoading.value = true
+  return fetchPage(0, pageSize.value, activeFilters.value).then(data => {
+    if (isLatest()) {
+      list.value = filter(data[key], 'object')
+      page.value = {loaded: size(data[key]), total: data.totalCount}
+      pageSize.value = data.pageSize
+      // Only the inbox response has the unread counts, since the archive shows no "New" label.
+      if (data.myUnreadMessageCountByType) {
+        unreadCountByType.value = data.myUnreadMessageCountByType
+      }
+      // The open message stays open even when it isn't on this page, e.g. an unread message that opening marked read.
+      selectedNotification.value = find(list.value, isSelected) || selectedNotification.value
+    }
+    return isLatest()
+  }).finally(() => {
+    if (isLatest()) {
+      isLoading.value = false
+    }
+  })
+}
+
+// The server does the filtering. This check is for a message that changes after it was loaded.
+const matchesFilters = notification => {
+  const {messageTypes, readState} = activeFilters.value
+  return (!readState || notification.readByUser === (readState === 'read'))
+    && (isEmpty(messageTypes) || includes(messageTypes, notification.object.type))
 }
 
 const messageDate = message => message.startsAt || message.createdAt
@@ -449,15 +510,11 @@ const messageTitle = message => {
 
 const moveBetweenLists = notification => {
   // Archiving moves a notification from the inbox to the archive, and unarchiving moves it back.
-  const key = messageKey(notification)
-  const index = findIndex(filteredNotifications.value, n => messageKey(n) === key)
   const [fromList, fromPage, toList, toPage] = notification.archivedByUser
     ? [notifications, inboxPage, archivedNotifications, archivePage]
     : [archivedNotifications, archivePage, notifications, inboxPage]
-  fromList.value = reject(fromList.value, n => messageKey(n) === key)
-  // Update loaded and total counts for the list it was removed from.
-  fromPage.value = {loaded: fromPage.value.loaded - 1, total: fromPage.value.total - 1}
-  if (toList.value) {
+  const index = removeFromList(fromList, fromPage, notification)
+  if (toList.value && matchesFilters(notification)) {
     const wasFullyLoaded = toPage.value.loaded >= toPage.value.total
     const oldestLoaded = last(toList.value)
     if (wasFullyLoaded || !oldestLoaded || isNewer(notification, oldestLoaded)) {
@@ -472,8 +529,7 @@ const moveBetweenLists = notification => {
   if (isSelected(notification)) {
     selectedNotification.value = undefined
   }
-  const neighbor = filteredNotifications.value[index] || filteredNotifications.value[index - 1]
-  putFocusNextTick(neighbor ? `${messageKey(neighbor)}-select-btn` : 'toggle-archive-btn')
+  focusNeighbor(index)
 }
 
 const newestTagId = notification => notification.userTags[0].id
@@ -488,20 +544,16 @@ const onSaveComment = comment => {
     } else {
       selectedNotification.value.object.comments.push(comment)
     }
+  } else if (comment.id === get(selectedNotification.value, 'object.id')) {
+    // The event is for the open note itself, whose attachments can be edited here. Filters can keep it off the reloaded page.
+    Object.assign(selectedNotification.value.object, pick(comment, ['attachments', 'updatedAt']))
   }
-  refreshList().then(() => isSaving.value = false)
+  clearLists()
+  loadList().finally(() => isSaving.value = false)
 }
 
 const onToggleArchive = () => {
   showingArchive.value = !showingArchive.value
-  if (showingArchive.value && !archivedNotifications.value) {
-    isLoading.value = true
-    getArchivedUserTags(0).then(data => {
-      archivedNotifications.value = filter(data.archived, 'object')
-      archivePage.value = {loaded: size(data.archived), total: data.totalCount}
-      pageSize.value = data.pageSize
-    }).finally(() => isLoading.value = false)
-  }
 }
 
 const permalinkAnchor = notification => {
@@ -511,17 +563,25 @@ const permalinkAnchor = notification => {
   return isNewestTagInRecord(notification) ? messageAnchor : `${messageAnchor}_comment-${notification.userTags[0].objectId}`
 }
 
-const refreshList = () => {
-  isLoading.value = true
-  return listUserTags(0).then(data => {
-    notifications.value = filter(data.notifications, 'object')
-    inboxPage.value = {loaded: size(data.notifications), total: data.totalCount}
-    pageSize.value = data.pageSize
-    unreadCountByType.value = data.myUnreadMessageCountByType
-    if (selectedNotification.value) {
-      selectedNotification.value = find(notifications.value, isSelected)
-    }
-  }).finally(() => isLoading.value = false)
+const removeFromList = (list, page, notification) => {
+  // Returns the position the item had, or -1 if the list was reloaded without it in the meantime. The counts follow the
+  // list because the loaded count is also the offset of the next page.
+  const key = messageKey(notification)
+  const index = findIndex(list.value, n => messageKey(n) === key)
+  if (index >= 0) {
+    list.value = reject(list.value, n => messageKey(n) === key)
+    page.value = {loaded: page.value.loaded - 1, total: page.value.total - 1}
+  }
+  return index
+}
+
+const removeIfFilteredOut = notification => {
+  // With the Read or Unread filter on, a message leaves the list once its read state no longer matches.
+  if (matchesFilters(notification)) {
+    return -1
+  }
+  const {list, page} = getVisibleList()
+  return removeFromList(list, page, notification)
 }
 
 const showDetail = notification => {
@@ -529,6 +589,12 @@ const showDetail = notification => {
   if (!notification.readByUser) {
     markUserTagsRead(map(notification.userTags, 'id')).then(data => {
       applyUpdatedTags(notification, data)
+      // Move focus only if it would be lost with the button. The user may already be in the message detail.
+      const hadFocus = document.activeElement?.id === `${messageKey(notification)}-select-btn`
+      const index = removeIfFilteredOut(notification)
+      if (index >= 0 && hadFocus) {
+        focusNeighbor(index, {scroll: false})
+      }
     })
   }
 }
@@ -537,23 +603,28 @@ const showMore = () => {
   if (isFetchingMore.value || !hasMorePages.value) {
     return false
   }
-  const isArchive = showingArchive.value
-  const [list, page, fetchPage, key] = isArchive
-    ? [archivedNotifications, archivePage, getArchivedUserTags, 'archived']
-    : [notifications, inboxPage, listUserTags, 'notifications']
+  const {fetchPage, key, list, page} = getVisibleList()
+  const requestId = ++latestRequestId
+  const isLatest = () => requestId === latestRequestId
   isFetchingMore.value = true
-  fetchPage(page.value.loaded).then(data => {
+  fetchPage(page.value.loaded, pageSize.value, activeFilters.value).then(data => {
+    if (!isLatest()) {
+      return
+    }
     // A new tag since the last page moves its item to the top and pushes the rest down, so a page can repeat an item.
-    const shownKeys = new Set(map(filter(list.value, 'object'), messageKey))
+    const shownKeys = new Set(map(list.value, messageKey))
     const added = filter(data[key], notification => notification.object && !shownKeys.has(messageKey(notification)))
     list.value = [...list.value, ...added]
     page.value = {loaded: page.value.loaded + size(data[key]), total: data.totalCount}
-    const firstShown = find(added, matchesFilters)
-    if (firstShown) {
-      putFocusNextTick(`${messageKey(firstShown)}-select-btn`)
+    if (size(added)) {
+      putFocusNextTick(`${messageKey(added[0])}-select-btn`)
     }
     alertScreenReader(`${pluralize('more message', size(added))} loaded`)
-  }).finally(() => isFetchingMore.value = false)
+  }).finally(() => {
+    if (isLatest()) {
+      isFetchingMore.value = false
+    }
+  })
 }
 
 const updateNotification = (actionOption, notification) => {
@@ -565,6 +636,11 @@ const updateNotification = (actionOption, notification) => {
         applyUpdatedTags(notification, data)
         if (previouslyArchived !== notification.archivedByUser) {
           moveBetweenLists(notification)
+        } else {
+          const index = removeIfFilteredOut(notification)
+          if (index >= 0) {
+            focusNeighbor(index)
+          }
         }
         alertScreenReader(action.announcement)
       })

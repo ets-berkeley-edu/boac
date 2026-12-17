@@ -37,11 +37,12 @@ from boac.lib.util import is_int, join_if_present
 from boac.models.comment import Comment
 from boac.models.comment_parent import CommentParent
 from boac.models.note import Note
-from boac.models.user_tag import UserTag
+from boac.models.user_tag import MESSAGE_TYPES, UserTag
 
 UPDATABLE_FLAGS = {'archivedByUser', 'readByUser'}
 DEFAULT_PAGE_LIMIT = 10
 MAX_PAGE_LIMIT = 100
+READ_STATES = {'read': True, 'unread': False}
 
 
 @app.route('/api/user_tag/archived')
@@ -99,11 +100,16 @@ def _get_page_of_user_tags(archived, key):
     if not 1 <= limit <= MAX_PAGE_LIMIT or offset < 0:
         raise BadRequestError(f'limit must be 1 to {MAX_PAGE_LIMIT}, and offset must not be negative')
     user_id = current_user.get_id()
-    groups = UserTag.get_groups_for_user(user_id, archived=archived, limit=limit, offset=offset)
+    filters = {
+        'archived': archived,
+        'message_types': _get_message_types_param(),
+        'read_by_user': _get_read_state_param(),
+    }
+    groups = UserTag.get_groups_for_user(user_id, limit=limit, offset=offset, **filters)
     return {
         key: _build_notifications_feed(groups),
         'pageSize': limit,
-        'totalCount': UserTag.count_groups_for_user(user_id, archived=archived),
+        'totalCount': UserTag.count_groups_for_user(user_id, **filters),
     }
 
 
@@ -114,6 +120,26 @@ def _get_int_param(name, default):
     if not is_int(value):
         raise BadRequestError(f'{name} must be an integer')
     return int(value)
+
+
+def _get_message_types_param():
+    # A comma-separated list. No parameter means every type.
+    value = request.args.get('messageTypes')
+    if value is None:
+        return None
+    message_types = value.split(',')
+    if set(message_types) - set(MESSAGE_TYPES):
+        raise BadRequestError(f'messageTypes must be one or more of {", ".join(MESSAGE_TYPES)}')
+    return message_types
+
+
+def _get_read_state_param():
+    value = request.args.get('readState')
+    if value is None:
+        return None
+    if value not in READ_STATES:
+        raise BadRequestError(f'readState must be one of {", ".join(READ_STATES)}')
+    return READ_STATES[value]
 
 
 def _build_notifications_feed(groups):
