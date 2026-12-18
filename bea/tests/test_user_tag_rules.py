@@ -101,7 +101,13 @@ class TestUserTagRules:
     batch_note = NoteBatch({'advisor': writer, 'students': []})
     private_note = Note({'advisor': writer})
     # Spelled out because a list comprehension in a class body can't see class names like `writer`.
-    picker_notes = [Note({'advisor': test.advisor}), Note({'advisor': test.advisor}), Note({'advisor': test.advisor})]
+    picker_notes = [
+        Note({'advisor': test.advisor}),
+        Note({'advisor': test.advisor}),
+        Note({'advisor': test.advisor}),
+        Note({'advisor': test.advisor}),
+        Note({'advisor': test.advisor}),
+    ]
     template_note = Note({'advisor': writer})
     template = NoteTemplate({})
 
@@ -391,6 +397,31 @@ class TestUserTagRules:
         page.click_save_new_note()
         page.set_new_note_id(note, self.student)
         assert boa_utils.get_user_tag_rows(self.tagged, note.record_id) == []
+
+    def test_typed_uid_is_not_a_tag(self):
+        # A UID typed without picking anyone is plain text, even though that person may be tagged here.
+        page = self.student_page
+        note = self.picker_notes[3]
+        self._start_picker_note(note, 'typed UID')
+        page.type_user_tag_text(self.body_loc, f' @{self.tagged.uid}')
+        # Wait for the person to be offered, so this can't pass just because the lookup found no one.
+        page.when_present(page.user_tag_option_loc(self.tagged), utils.get_short_timeout())
+        page.type_user_tag_text(self.body_loc, ' is plain text')
+        page.click_save_new_note()
+        page.set_new_note_id(note, self.student)
+        assert boa_utils.get_user_tag_rows(self.tagged, note.record_id) == []
+
+    def test_picked_uid_is_a_tag(self):
+        page = self.student_page
+        note = self.picker_notes[4]
+        self._start_picker_note(note, 'picked UID')
+        page.type_user_tag_text(self.body_loc, f' @{self.tagged.uid}')
+        page.wait_for_element_and_click(page.user_tag_option_loc(self.tagged))
+        page.click_save_new_note()
+        page.set_new_note_id(note, self.student)
+        rows = boa_utils.get_user_tag_rows(self.tagged, note.record_id)
+        assert len(rows) == 1
+        assert rows[0].deleted_date is None
 
     # TEMPLATES
 

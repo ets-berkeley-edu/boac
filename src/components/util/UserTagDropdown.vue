@@ -32,6 +32,8 @@
             :key="partIndex"
             v-text="part.text"
           />
+          <!-- Shown only when the author typed this person's UID, since nothing in the name would explain the match. -->
+          <span v-if="isUidMatch(user, typedText)"> (UID <strong>{{ user.uid }}</strong>)</span>
         </div>
         <div v-if="subtitle(user)" class="user-tag-subtitle">{{ subtitle(user) }}</div>
       </li>
@@ -42,7 +44,7 @@
 <script setup lang="ts">
 import {compact} from 'lodash'
 import type {TaggableUser} from '@/lib/types'
-import {optionId} from '@/lib/user-tags'
+import {isUidMatch, optionId} from '@/lib/user-tags'
 
 const emit = defineEmits<{
   (e: 'select', user: TaggableUser): void

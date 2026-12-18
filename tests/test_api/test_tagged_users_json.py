@@ -334,6 +334,31 @@ class TestTaggedNamesInExports:
         assert f'@{advisor_uid}' not in csv_text
         assert f'@{NOT_A_USER_UID}' in csv_text
 
+    def test_notes_zip_shows_plain_at_sign(self, app, client, fake_auth):
+        """Plain @digits text is stored as &#64;digits and downloads as the author typed it, not as a name."""
+        _create_note(director_uid, f'<p>Ticket &#64;{advisor_uid}</p>', sid=DOWNLOAD_STUDENT_SID)
+        fake_auth.login(director_uid)
+        with mock_sis_note_attachment(app):
+            response = client.get(f'/api/notes/{DOWNLOAD_STUDENT_SID}/download')
+        with zipfile.ZipFile(io.BytesIO(response.data)) as archive:
+            csv_name = next(name for name in archive.namelist() if name.endswith('.csv'))
+            csv_text = archive.read(csv_name).decode('utf-8')
+        assert f'<p>Ticket @{advisor_uid}</p>' in csv_text
+        assert '&#64;' not in csv_text
+
+    def test_peer_csv_shows_plain_at_sign(self, client, fake_auth):
+        """The peer advising notes CSV shows plain @digits text as the author typed it."""
+        _create_note(
+            eop_peer_advisor_uid,
+            f'<p>Ticket &#64;{advisor_uid}</p>',
+            author_dept_codes=('ZCEEE',),
+            peer_advising_department_id=_eop_id(),
+        )
+        fake_auth.login(eop_manager_uid)
+        csv_text = client.post(f'/api/peer_advising/{_eop_id()}/notes/csv').data.decode('utf-8')
+        assert f'<p>Ticket @{advisor_uid}</p>' in csv_text
+        assert '&#64;' not in csv_text
+
     def test_peer_csv_shows_names(self, app, client, fake_auth):
         """The peer advising notes CSV shows a tagged person's name instead of their UID."""
         _create_note(

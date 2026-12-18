@@ -207,6 +207,38 @@ class TestUserTagParsing:
         assert util.strip_user_tags(None, ['2040']) == ''
 
 
+    def test_find_skips_escaped_at_sign(self):
+        """The editor stores an @ nobody was picked for as &#64;, which is not a tag."""
+        assert util.find_user_tag_uids('<p>&#64;2040 and @1081940</p>') == ['1081940']
+
+    def test_unescape_at_signs(self):
+        """Turns the stored &#64; back into @, and leaves a typed "&#64;" (stored with its own & escaped) alone."""
+        assert util.unescape_at_signs('<p>&#64;2040</p>') == '<p>@2040</p>'
+        assert util.unescape_at_signs('<p>&amp;#64;2040</p>') == '<p>&amp;#64;2040</p>'
+        assert util.unescape_at_signs(None) is None
+
+
+class TestRichTextEditorInput:
+    """Cleaning up the HTML the rich text editor sends on save."""
+
+    def test_keeps_escaped_at_sign(self):
+        """The escape survives link detection, so plain @digits text never becomes a tag on its way to the database."""
+        body = '<p>Ask &#64;2040 about www.example.com</p>'
+        parsed = util.process_input_from_rich_text_editor(body)
+        assert '<p>Ask &#64;2040 about <a href="http://www.example.com"' in parsed
+        assert util.find_user_tag_uids(parsed) == []
+
+    def test_escaped_at_sign_in_detected_link(self):
+        """A bare URL holding an escaped @ becomes a link to that same URL, and still isn't a tag."""
+        parsed = util.process_input_from_rich_text_editor('<p>https://example.com/?q=&#64;2040</p>')
+        assert parsed == '<p><a href="https://example.com/?q=&#64;2040" target="_blank">https://example.com/?q=&#64;2040</a></p>'
+        assert util.find_user_tag_uids(parsed) == []
+
+    def test_typed_entity_text_is_untouched(self):
+        """Someone who types the characters "&#64;" keeps them."""
+        assert util.process_input_from_rich_text_editor('<p>&amp;#64;2040</p>') == '<p>&amp;#64;2040</p>'
+
+
 class TestNameLookupMatching:
     """Splitting a typed name lookup into words, and ranking how closely a name matches them."""
 

@@ -107,6 +107,9 @@ def process_input_from_rich_text_editor(rich_text):
             exclude_from_parse[placeholder] = match
             parsed = parsed.replace(match, placeholder, 1)
         parsed = linkify(parsed, {'target': '_blank'})
+        # linkify escapes the "&" of an escaped @ (see ESCAPED_AT_SIGN) in the hrefs it writes, which would break the link.
+        # Links the author made are still placeholders here, so this touches only linkify's own.
+        parsed = re.sub(r'href="[^"]*"', lambda m: m.group(0).replace('&amp;#64;', ESCAPED_AT_SIGN), parsed)
         for placeholder, match in exclude_from_parse.items():
             parsed = parsed.replace(placeholder, match, 1)
     return parsed
@@ -510,6 +513,10 @@ def strip_html(text, max_passes=3):
 # \w and \b follow the editor's ASCII rules, which means a non-ASCII letter next to a tag does not block the match.
 USER_TAG_REGEX = re.compile(r'(?<![\w@/])@(\d+)\b', re.ASCII)
 
+# How the editor stores the @ of "@digits" text that was typed without picking a person (ESCAPED_AT_SIGN in
+# src/lib/user-tags.ts). A browser shows it as @, but USER_TAG_REGEX doesn't match it, so that text never tags anyone.
+ESCAPED_AT_SIGN = '&#64;'
+
 
 def find_user_tag_uids(body):
     """Return the distinct UIDs tagged in the body, in order of first appearance."""
@@ -529,6 +536,14 @@ def replace_user_tags(body, replace):
         return match.group(0) if replacement is None else replacement
 
     return USER_TAG_REGEX.sub(_substitute, body)
+
+
+def unescape_at_signs(body):
+    """Turn each stored &#64; back into @, for text that leaves BOA and may not be read as HTML.
+
+    Call this only after the tags have been found or replaced: afterwards, plain text and tags look the same.
+    """
+    return body and body.replace(ESCAPED_AT_SIGN, '@')
 
 
 def strip_user_tags(body, uids):

@@ -297,6 +297,58 @@ class TestSearchTaggableUsers:
         context = TagContext(writer_uid=WRITER_UID)
         assert _uids(search_taggable_users('rose', context)) == [REGULAR_ADVISOR_UID, CE3_ADVISOR_UID]
 
+    def test_finds_exact_uid(self):
+        """A typed UID finds that one person, padding ignored."""
+        context = TagContext(writer_uid=WRITER_UID)
+        assert _uids(search_taggable_users(REGULAR_ADVISOR_UID, context)) == [REGULAR_ADVISOR_UID]
+        assert _uids(search_taggable_users(f' {REGULAR_ADVISOR_UID} ', context)) == [REGULAR_ADVISOR_UID]
+
+    def test_partial_uid_finds_no_one(self):
+        """Only a whole UID matches, so a few digits never fill the list with unrelated people."""
+        context = TagContext(writer_uid=WRITER_UID)
+        for snippet in [REGULAR_ADVISOR_UID[:-1], REGULAR_ADVISOR_UID[1:], f'{REGULAR_ADVISOR_UID}0', NOT_A_USER_UID]:
+            assert search_taggable_users(snippet, context) == []
+
+    def test_uid_with_other_text_is_not_a_uid_lookup(self):
+        """Once anything but digits is typed, the text is matched against names only."""
+        context = TagContext(writer_uid=WRITER_UID)
+        assert search_taggable_users(f'{REGULAR_ADVISOR_UID} and', context) == []
+
+    def test_uid_match_comes_before_name_matches(self, app):
+        """The person with the typed UID is listed before someone whose name merely contains those digits."""
+        _set_cached_name(app, REGULAR_ADVISOR_UID, 'Rose M Tanaka')
+        # Alphabetically, and by name ranking, this one would come first.
+        _set_cached_name(app, CE3_ADVISOR_UID, f'Amy {REGULAR_ADVISOR_UID}')
+        context = TagContext(writer_uid=WRITER_UID)
+        assert _uids(search_taggable_users(REGULAR_ADVISOR_UID, context)) == [REGULAR_ADVISOR_UID, CE3_ADVISOR_UID]
+
+    def test_uid_match_follows_the_save_rules(self):
+        """A typed UID never offers someone the save would reject."""
+        _give_deleted_user_advisor_role()
+        context = TagContext(writer_uid=WRITER_UID)
+        for uid in [WRITER_UID, DELETED_UID, NO_ADVISING_DATA_UID, EOP_PEER_ADVISOR_UID]:
+            assert search_taggable_users(uid, context) == []
+        private_context = TagContext(writer_uid=WRITER_UID, is_private=True)
+        assert search_taggable_users(REGULAR_ADVISOR_UID, private_context) == []
+        assert _uids(search_taggable_users(CE3_ADVISOR_UID, private_context)) == [CE3_ADVISOR_UID]
+        assert search_taggable_users(REGULAR_ADVISOR_UID, TagContext(writer_uid=WRITER_UID, is_batch=True)) == []
+
+    def test_uid_match_for_peer_writer_stays_in_group(self):
+        """A peer advisor can look up UIDs only within their own peer group."""
+        eop_id = _eop_id()
+        context = TagContext(writer_uid=EOP_PEER_ADVISOR_UID, note_peer_department_id=eop_id, writer_peer_department_id=eop_id)
+        assert _uids(search_taggable_users(EOP_MANAGER_UID, context)) == [EOP_MANAGER_UID]
+        assert search_taggable_users(REGULAR_ADVISOR_UID, context) == []
+
+    def test_uid_search_is_one_query_when_names_are_cached(self):
+        """The UID lookup is part of the name query, so a warm search is still one network round trip."""
+        context = TagContext(writer_uid=WRITER_UID)
+        search_taggable_users(REGULAR_ADVISOR_UID, context)
+        with _count_queries() as statements:
+            results = search_taggable_users(REGULAR_ADVISOR_UID, context)
+        assert _uids(results) == [REGULAR_ADVISOR_UID]
+        assert len(statements) == 1
+
     def test_non_matching_names_are_filtered_in_the_database(self):
         """A snippet matching nobody returns an empty list, whichever way the match is decided."""
         context = TagContext(writer_uid=WRITER_UID)
@@ -465,6 +517,12 @@ class TestReplaceTagsWithNames:
         body = '<p>@1081940, @5405613 and @2</p>'
         tagged_users = {'1081940': {'name': 'Synthetic One'}, '5405613': None}
         assert replace_tags_with_names(body, tagged_users) == '<p>@Synthetic One, @Unknown user and @2</p>'
+
+    def test_plain_digits_show_an_at_sign(self):
+        """Text the author typed without picking anyone keeps its digits, even when that person is tagged elsewhere in the body."""
+        body = '<p>@1081940 and &#64;1081940</p>'
+        assert replace_tags_with_names(body, {'1081940': {'name': 'Synthetic One'}}) == '<p>@Synthetic One and @1081940</p>'
+        assert replace_tags_with_names('<p>&#64;1081940</p>', {}) == '<p>@1081940</p>'
 
     def test_none_body(self):
         """A missing body becomes an empty string."""
