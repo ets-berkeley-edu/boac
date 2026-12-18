@@ -79,7 +79,7 @@ import {
   markInvalidUserTags
 } from '@/plugins/ckeditor'
 import {findTaggableUsers} from '@/api/user-tags'
-import {UNKNOWN_USER_NAME, nextUserTagListboxId, optionId} from '@/lib/user-tags'
+import {UNKNOWN_USER_NAME, isUidMatch, nextUserTagListboxId, optionId} from '@/lib/user-tags'
 import {useUserTagValidation} from '@/lib/use-user-tag-validation'
 
 const props = defineProps({
@@ -602,12 +602,14 @@ watch(invalidUserTags, () => {
 
 /* User tag ("@") autocomplete. user-tags.ts spots "@text" and handles the keys; this component owns the dropdown. */
 
-// Describes the highlighted person, e.g. "<name>, <title>, <dept>, 2 of 5", leaving out whichever parts are missing.
+// Describes the highlighted person, e.g. "<name>, <title>, <dept>, 2 of 5", leaving out whichever parts are missing. A person
+// found by their UID is described as "<name>, UID <uid>, ...", matching what the dropdown shows.
 // Both the results announcement and the move announcement use it, so they read the same way.
 const describeTagHighlight = () => {
   const user = tagUsers.value[tagHighlightedIndex.value]
   const position = `${tagHighlightedIndex.value + 1} of ${tagUsers.value.length}`
-  return compact([user.name, user.title, user.deptName, position]).join(', ')
+  const uid = isUidMatch(user, tagTypedText.value) ? `UID ${user.uid}` : null
+  return compact([user.name, uid, user.title, user.deptName, position]).join(', ')
 }
 
 const announceTagHighlight = () => {

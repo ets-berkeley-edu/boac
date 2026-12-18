@@ -33,7 +33,7 @@ from dataclasses import dataclass
 from flask import current_app as app
 
 from boac.api.errors import BadRequestError, UserTagValidationError
-from boac.lib.util import find_user_tag_uids, name_match_rank, name_query_words, replace_user_tags
+from boac.lib.util import find_user_tag_uids, name_match_rank, name_query_words, replace_user_tags, unescape_at_signs
 from boac.merged.calnet import get_calnet_users_for_uids
 from boac.models.authorized_user import AuthorizedUser
 from boac.models.peer_advising_department_member import PeerAdvisingDepartmentMember
@@ -107,7 +107,7 @@ def get_tagged_user_names(body: str | None) -> dict[str, dict | None]:
 
 
 def replace_tags_with_names(body: str | None, tagged_users: dict[str, dict | None]) -> str:
-    """Turn each tag in `tagged_users` into @Name for downloads, and leave other @digits text alone."""
+    """Turn each tag in `tagged_users` into @Name for downloads, and show other @digits text as the author typed it."""
 
     def _name_for(uid):
         if uid not in tagged_users:
@@ -115,7 +115,7 @@ def replace_tags_with_names(body: str | None, tagged_users: dict[str, dict | Non
         user = tagged_users[uid]
         return f"@{user['name'] if user else UNKNOWN_USER_NAME}"
 
-    return replace_user_tags(body, _name_for)
+    return unescape_at_signs(replace_user_tags(body, _name_for))
 
 
 def get_tagged_uids(body: str | None) -> list[str]:
@@ -236,20 +236,23 @@ def sync_tags(object_id: int, object_type: str, user_ids: Iterable[int]) -> None
 
 
 def search_taggable_users(snippet: str | None, context: TagContext, limit: int = 8) -> list[dict]:
-    """Return up to `limit` users whose name contains every word of the snippet and who may be tagged as new tags on this note.
+    """Return up to `limit` users who match the snippet and who may be tagged as new tags on this note.
 
-    The words may come in any order and needn't be next to each other in the name. Results are {uid, name, title, deptName},
-    closest matches first (see `name_match_rank`), then by name without regard to case. A snippet with no words, or a batch
-    note, returns an empty list.
+    A user matches when their name contains every word of the snippet, in any order and not necessarily side by side, or
+    when the snippet is exactly their UID. Results are {uid, name, title, deptName}: the UID match first, then the closest
+    name matches (see `name_match_rank`), then by name without regard to case. A snippet with no words, or a batch note,
+    returns an empty list.
     """
     words = name_query_words(snippet)
     if not words or context.is_batch:
         return []
+    # Only a whole UID counts. Matching the start of one would fill the list with unrelated people.
+    typed_uid = snippet.strip() if snippet.strip().isascii() and snippet.strip().isdigit() else None
     peer_department_ids = [i for i in (context.note_peer_department_id, context.writer_peer_department_id) if i is not None]
-    # One BOA query does the work of the old three: it names the candidates, filters them by their cached CalNet name,
+    # One BOA query does the work of the old three: it names the candidates, filters them by UID or cached CalNet name,
     # and brings back their eligibility flags and cached feeds. Each query is a network round trip, and this runs on
     # every pause in typing.
-    candidates = AuthorizedUser.get_tag_candidates(words, peer_department_ids)
+    candidates = AuthorizedUser.get_tag_candidates(words, peer_department_ids, uid=typed_uid)
     # Judge each candidate with the same rule function the save uses, so the search can never suggest someone the save would reject.
     taggable = [c for c in candidates if _first_failing_reason(c['uid'], c, context, True) is None]
     feeds = {c['uid']: c['calnet'] for c in taggable if c['calnet']}
@@ -263,6 +266,9 @@ def search_taggable_users(snippet: str | None, context: TagContext, limit: int =
         # The database narrowed the cached names with LOWER(); this final check uses casefold() and also judges the names
         # just fetched. A user CalNet cannot name cannot be shown in the autocomplete.
         rank = name_match_rank(name, words) if name else None
+        if name and uid == typed_uid:
+            # Below every name rank, so the person whose UID was typed is listed first.
+            rank = -1
         if rank is not None:
             departments = feed.get('departments') or []
             match = {

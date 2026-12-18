@@ -1,8 +1,10 @@
-import type {InvalidUserTag, TaggedUsers} from '@/lib/types'
+import type {InvalidUserTag, TaggableUser, TaggedUsers} from '@/lib/types'
 
 // Shared helpers for user tags (the @ autocomplete in note and comment editors).
 // Note and comment bodies store a tag as plain `@<UID>`. The editor shows it as a mention span with the person's name.
 // toEditorHtml and fromEditorHtml convert between the two; the editor's data processor calls them on every load and save.
+// Only a person picked from the dropdown is a tag. "@<digits>" the author merely typed is stored as "&#64;<digits>", which
+// readers see as "@<digits>" but USER_TAG_PATTERN doesn't match.
 // Read-only views never show the UID: renderUserTags and renderUserTagsAsText swap in "@Name" from the API's taggedUsers.
 
 // Builds the DOM id of one option in the tag dropdown. The dropdown renders it and the editor plugin
@@ -34,6 +36,10 @@ function nextRenderedUserTagId(uid: string): string {
 // clone and starts there, so callers must never run .test() or .exec() on it (which move lastIndex); clone it first.
 export const USER_TAG_PATTERN = /(?<![\w@/])@(\d+)\b/g
 
+// How a stored body writes the "@" of "@<digits>" text nobody was picked for (ESCAPED_AT_SIGN in boac/lib/util.py). A literal
+// "&#64;" the author typed is stored as "&amp;#64;", so the two can't be confused.
+const ESCAPED_AT_SIGN = '&#64;'
+
 // Label for a tag whose person the backend couldn't find, or whose name is empty. The tag still saves as @<UID>.
 export const UNKNOWN_USER_NAME = 'Unknown user'
 
@@ -56,6 +62,12 @@ const INVALID_USER_TAG_REASONS: {[reason: string]: string} = {
 // leaves the warning blank.
 export function describeInvalidUserTagReason(reason: string): string {
   return INVALID_USER_TAG_REASONS[reason] || 'can\'t be tagged here'
+}
+
+// Whether the typed text is this person's whole UID, which is how the backend matched them (search_taggable_users in
+// boac/merged/user_tag.py). The dropdown then shows the UID, so the author can see why the person is listed.
+export function isUidMatch(user: TaggableUser, typedText: string): boolean {
+  return user.uid === typedText.trim()
 }
 
 // The UIDs tagged in a stored body ("@<UID>" text), each once, in the order they first appear. It runs the pattern over
@@ -94,7 +106,8 @@ export function toEditorHtml(body: string, nameFor: (uid: string) => string | nu
   return replaceUserTags(body, nameFor, (doc, uid, name) => buildMentionSpan(doc, uid, name))
 }
 
-// Converts a stored body to the HTML a read-only view shows: each tag becomes
+// Converts a stored body to the HTML a read-only view shows. Plain "@<digits>" text gets its "@" back, since callers may
+// strip the HTML and use the result where entities aren't decoded, such as an aria-label. Each tag becomes
 // <span class="user-tag" id="user-tag-<UID>-<n>">@Name</span>. Only
 // UIDs in taggedUsers are tags; any other "@<digits>" text is left as typed. The name is set as text through the DOM, so
 // a name like "<b>" shows literally instead of becoming markup.
@@ -102,51 +115,77 @@ export function renderUserTags(body: string, taggedUsers?: TaggedUsers | null): 
 export function renderUserTags(body: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined
 export function renderUserTags(body: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined {
   if (!body || !hasTaggedUsers(taggedUsers)) {
-    return body
+    return body && unescapeAtSigns(body)
   }
-  return replaceUserTags(body, uid => taggedUserName(taggedUsers, uid), (doc, uid, name) => {
+  const html = replaceUserTags(body, uid => taggedUserName(taggedUsers, uid), (doc, uid, name) => {
     const span = doc.createElement('span')
     span.setAttribute('class', 'user-tag')
     span.setAttribute('id', nextRenderedUserTagId(uid))
     span.textContent = `@${name}`
     return span
   })
+  return unescapeAtSigns(html)
 }
 
 // The plain-text counterpart of renderUserTags, for text that is never parsed as HTML: aria-labels, confirmation
-// dialogs that interpolate a body with {{ }}, and the timeline's search index. Each tag becomes "@Name".
+// dialogs that interpolate a body with {{ }}, and the timeline's search index. Each tag becomes "@Name", and plain "@<digits>" text gets its "@" back.
 export function renderUserTagsAsText(text: string, taggedUsers?: TaggedUsers | null): string
 export function renderUserTagsAsText(text: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined
 export function renderUserTagsAsText(text: string | null | undefined, taggedUsers?: TaggedUsers | null): string | null | undefined {
   if (!text || !hasTaggedUsers(taggedUsers)) {
-    return text
+    return text && unescapeAtSigns(text)
   }
-  return text.replace(USER_TAG_PATTERN, (match, uid) => {
+  // Tags first: once the escapes are gone, plain text and tags look the same.
+  return unescapeAtSigns(text.replace(USER_TAG_PATTERN, (match, uid) => {
     const name = taggedUserName(taggedUsers, uid)
     return name === undefined ? match : `@${name || UNKNOWN_USER_NAME}`
-  })
+  }))
 }
 
-// Converts the editor's HTML (tags as mention spans) back to the stored form (tags as @<UID>). A span without a
+// Converts the editor's HTML (tags as mention spans) back to the stored form: tags as @<UID>, and any other "@<digits>" as
+// "&#64;<digits>" so the backend doesn't take it for a tag. A span without a
 // data-uid, or one whose data-uid isn't all digits, can't come from our picker, only from pasted content, so it's
 // unwrapped to its plain text rather than saved as a tag with no person behind it.
 export function fromEditorHtml(html: string): string {
-  // Fast path: no "mention" means no tag spans, so skip parsing.
-  if (!html || !html.includes('mention')) {
+  // Fast path: every tag span and every plain "@<digits>" holds an "@", and most bodies have none.
+  if (!html || !html.includes('@')) {
     return html
   }
-  const doc = new DOMParser().parseFromString(html, 'text/html')
-  const spans = doc.body.querySelectorAll('span.mention')
-  if (!spans.length) {
-    return html
+  // "mention" missing means no tag spans, so skip parsing.
+  const doc = html.includes('mention') ? new DOMParser().parseFromString(html, 'text/html') : null
+  const spans = doc?.body.querySelectorAll('span.mention')
+  if (!doc || !spans?.length) {
+    return escapePlainUserTags(html)
   }
+  // Each tag's "@" is a stand-in until the plain text around it has been escaped.
+  const tagMarker = unusedCharacter(html)
   // Document order matters: once a tag becomes "@<UID>" text, the next span's glue check sees those digits.
   for (const span of spans) {
     const uid = span.getAttribute('data-uid')
     const isValidUid = uid !== null && /^\d+$/.test(uid)
-    span.replaceWith(doc.createTextNode(isValidUid && !isGlued(span) ? `@${uid}` : span.textContent ?? ''))
+    span.replaceWith(doc.createTextNode(isValidUid && !isGlued(span) ? `${tagMarker}${uid}` : span.textContent ?? ''))
   }
-  return doc.body.innerHTML
+  return escapePlainUserTags(doc.body.innerHTML).replaceAll(tagMarker, '@')
+}
+
+// Runs over the whole HTML string, not text nodes, because the backend's pattern does too: it would also read an "@<digits>"
+// in a link's URL as a tag. An entity is valid in both places.
+function escapePlainUserTags(html: string): string {
+  return html.replace(USER_TAG_PATTERN, `${ESCAPED_AT_SIGN}$1`)
+}
+
+function unescapeAtSigns(text: string): string {
+  return text.replaceAll(ESCAPED_AT_SIGN, '@')
+}
+
+// A character the text doesn't contain, to stand in for an "@" while other text is being replaced. The private use area
+// has no assigned characters, but pasted icon fonts do use it, so check rather than assume.
+function unusedCharacter(text: string): string {
+  let code = 0xE000
+  while (text.includes(String.fromCharCode(code))) {
+    code++
+  }
+  return String.fromCharCode(code)
 }
 
 // A tag flush against a word character, "@" or "/" would no longer read as that tag once saved: "@900001" plus a "5"
@@ -192,7 +231,9 @@ function replaceUserTags(
   if (!body || !body.includes('@')) {
     return body
   }
-  const doc = new DOMParser().parseFromString(body, 'text/html')
+  // Parsing would turn "&#64;" into "@" and make plain text look like a tag, so a stand-in holds its place until the end.
+  const escapeMarker = unusedCharacter(body)
+  const doc = new DOMParser().parseFromString(body.replaceAll(ESCAPED_AT_SIGN, escapeMarker), 'text/html')
   // Collect the text nodes first. Replacing nodes while the TreeWalker is still walking would disturb it.
   const walker = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT)
   const textNodes: Text[] = []
@@ -226,5 +267,5 @@ function replaceUserTags(
     }
   }
   // When nothing was swapped, return the body untouched so parsing can't reformat HTML we never meant to change.
-  return changed ? doc.body.innerHTML : body
+  return changed ? doc.body.innerHTML.replaceAll(escapeMarker, ESCAPED_AT_SIGN) : body
 }

@@ -32,7 +32,8 @@ class UserTagDataProcessor implements DataProcessor {
     return this.html.toView(toEditorHtml(data, uid => this.nameFor()?.(uid)))
   }
 
-  // View to stored body: serialize to HTML as usual, then turn each mention span into "@<UID>".
+  // View to stored body: serialize to HTML as usual, then turn each mention span into "@<UID>" and escape any
+  // other "@<digits>", so only picked people are tagged.
   toData(viewFragment: ViewDocumentFragment): string {
     return fromEditorHtml(this.html.toData(viewFragment))
   }

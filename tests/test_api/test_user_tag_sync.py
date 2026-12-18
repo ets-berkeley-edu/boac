@@ -129,6 +129,15 @@ class TestNoteSave:
         note = _publish(client, _tag(advisor_uid, advisor_uid))
         assert _active_tag_user_ids(note['id'], 'note') == [_user_id(advisor_uid)]
 
+    def test_plain_uid_text_creates_no_row(self, client, fake_auth):
+        """A UID typed without picking anyone arrives as &#64;digits, and is saved as text with no tag or tagged name."""
+        fake_auth.login(coe_advisor_uid)
+        body = f'<p>Synthetic note: &#64;{advisor_uid}</p>'
+        note = _publish(client, body)
+        assert note['body'] == body
+        assert note['taggedUsers'] == {}
+        assert _all_tag_rows(note['id'], 'note') == []
+
     def test_draft_autosave_creates_no_rows(self, client, fake_auth):
         """Saving a draft records no tags, even a tag the publish would reject."""
         fake_auth.login(coe_advisor_uid)

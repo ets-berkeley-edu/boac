@@ -146,6 +146,14 @@ class TestNoteSqsBody:
             _create_note(body)
         assert _sent_bodies(send) == [body]
 
+    def test_plain_digits_sent_with_an_at_sign(self):
+        """Plain @digits text, stored as &#64;digits, goes to search as typed, even beside a tag of the same UID."""
+        body = f'<p>@{coe_advisor_uid} wrote &#64;{coe_advisor_uid}</p>'
+        with mock.patch('boac.externals.sqs.send') as send:
+            note = _create_note(body)
+        assert _sent_bodies(send) == [f'<p> wrote @{coe_advisor_uid}</p>']
+        assert Note.find_by_id(note.id).body == body
+
 
 @pytest.mark.usefixtures('db_session')
 class TestCommentSqsBody:
