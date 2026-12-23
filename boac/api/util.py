@@ -498,7 +498,7 @@ def get_current_user_profile():
         'myCohorts': get_my_cohorts(),
         'myCuratedGroups': get_my_curated_groups(),
         'myDraftNoteCount': Note.get_draft_note_count(None if current_user.is_admin else current_user.uid),
-        'myUnreadMessageCount': UserTag.get_unread_count(current_user.get_id()) if current_user.is_authenticated else 0,
+        'unreadMessageCount': UserTag.get_unread_count(current_user.get_id()) if current_user.is_authenticated else 0,
         'preferences': {
             'admitSortBy': 'last_name',
             'sortBy': 'last_name',

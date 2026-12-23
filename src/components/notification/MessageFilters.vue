@@ -18,8 +18,9 @@
           <div
             class="border-md rounded-circle filter-icon"
             :class="{
-              'bg-success border-success': !isMenuOpen,
-              'text-disabled': isMenuOpen}"
+              'bg-primary border-primary': isMenuOpen,
+              'bg-success border-success': !isEmpty(without(filtersApplied, 'all')),
+              'text-disabled': isEmpty(without(filtersApplied, 'all'))}"
           >
             <v-icon :icon="mdiFilterVariant" size="0.875rem" />
           </div>

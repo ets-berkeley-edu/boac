@@ -56,7 +56,7 @@ def archived_user_tags():
 def list_user_tags():
     page = _get_page_of_user_tags(archived=False, key='notifications')
     # The inbox shows a "New" count that follows its type filters, so it needs the unread count of each type.
-    page['myUnreadMessageCountByType'] = UserTag.get_unread_count_by_type(current_user.get_id())
+    page['unreadMessageCountByType'] = UserTag.get_unread_count_by_type(current_user.get_id())
     return tolerant_jsonify(page)
 
 
@@ -88,8 +88,8 @@ def update_user_tags():
     if not user_tags:
         raise ResourceNotFoundError('User tag not found')
     return tolerant_jsonify({
-        'myUnreadMessageCount': UserTag.get_unread_count(user_id),
-        'myUnreadMessageCountByType': UserTag.get_unread_count_by_type(user_id),
+        'unreadMessageCount': UserTag.get_unread_count(user_id),
+        'unreadMessageCountByType': UserTag.get_unread_count_by_type(user_id),
         'userTags': [user_tag.to_api_json() for user_tag in user_tags],
     })
 

@@ -167,7 +167,7 @@ class TestListUserTags:
     def test_peer_advisor_no_user_tags(self, client, fake_auth):
         """Allows a peer advisor, and returns an empty list when nobody has tagged them."""
         fake_auth.login(peer_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'myUnreadMessageCountByType': NO_UNREAD}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'unreadMessageCountByType': NO_UNREAD}
 
     def test_peer_advisor(self, client, fake_auth, note):
         """Returns a peer advisor's tags on their department's peer notes, and nobody else's tags."""
@@ -187,7 +187,7 @@ class TestListUserTags:
     def test_no_user_tags(self, client, fake_auth):
         """Returns an empty list when nobody has tagged the current user."""
         fake_auth.login(coe_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'myUnreadMessageCountByType': NO_UNREAD}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'unreadMessageCountByType': NO_UNREAD}
 
     def test_list_user_tags(self, client, fake_auth, note, comment):
         """Returns one item per note, appointment or eForm the current user is tagged in, newest first."""
@@ -264,7 +264,7 @@ class TestListUserTags:
         assert _tag_ids(notifications) == [[user_tag.id]]
         assert notifications[0]['userTags'][0]['userId'] == _user_id(coe_advisor_uid)
         fake_auth.login(l_s_advisor_uid)
-        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'myUnreadMessageCountByType': NO_UNREAD}
+        assert self._api_list_user_tags(client) == {'notifications': [], 'pageSize': 10, 'totalCount': 0, 'unreadMessageCountByType': NO_UNREAD}
 
     def test_note_with_comments(self, client, fake_auth, note):
         """A tag in a note carries the note with its comments."""
@@ -377,11 +377,11 @@ class TestListUserTags:
         fake_auth.login(coe_advisor_uid)
         # A page of one item still counts every unread item.
         api_json = self._api_list_user_tags(client, '?limit=1')
-        assert api_json['myUnreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
+        assert api_json['unreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
         # The list's own filters don't change the counts. The page needs every type to label any filter choice.
         api_json = self._api_list_user_tags(client, '?messageTypes=note&readState=read')
         assert api_json['totalCount'] == 1
-        assert api_json['myUnreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
+        assert api_json['unreadMessageCountByType'] == {'appointment': 1, 'eForm': 1, 'note': 1}
 
     def test_object_not_found(self, client, fake_auth):
         """Returns a null object when the appointment a comment is on isn't in the data loch."""
@@ -417,7 +417,7 @@ class TestListUserTags:
             'notifications': [],
             'pageSize': 2,
             'totalCount': 5,
-            'myUnreadMessageCountByType': {**NO_UNREAD, 'note': 5},
+            'unreadMessageCountByType': {**NO_UNREAD, 'note': 5},
         }
 
     def test_invalid_page_params(self, client, fake_auth):
@@ -437,7 +437,7 @@ class TestListUserTags:
         assert _tag_ids(api_json['notifications']) == [[tags[10].id], [tags[11].id]]
         assert api_json['totalCount'] == 2
         # The filtered total agrees with the "N New" count in the page header.
-        assert api_json['totalCount'] == client.get('/api/profile/my').json['myUnreadMessageCount']
+        assert api_json['totalCount'] == client.get('/api/profile/my').json['unreadMessageCount']
 
     def test_read_filter(self, client, fake_auth):
         """Returns only read messages."""
@@ -460,7 +460,7 @@ class TestListUserTags:
             'notifications': [],
             'pageSize': 10,
             'totalCount': 0,
-            'myUnreadMessageCountByType': {**NO_UNREAD, 'note': 1},
+            'unreadMessageCountByType': {**NO_UNREAD, 'note': 1},
         }
 
     @pytest.mark.parametrize('message_types', [['note'], ['appointment'], ['eForm'], ['eForm', 'note']])
@@ -739,16 +739,16 @@ class TestUpdateUserTags:
         api_json = self._api_update_user_tags(client, {'ids': ids, 'readByUser': True})
         assert sorted(t['id'] for t in api_json['userTags']) == sorted(ids)
         assert all(t['readByUser'] is True for t in api_json['userTags'])
-        assert api_json['myUnreadMessageCount'] == 0
+        assert api_json['unreadMessageCount'] == 0
         assert TestListUserTags._api_list_user_tags(client)['notifications'][0]['readByUser'] is True
-        assert client.get('/api/profile/my').json['myUnreadMessageCount'] == 0
+        assert client.get('/api/profile/my').json['unreadMessageCount'] == 0
 
         api_json = self._api_update_user_tags(client, {'ids': ids, 'readByUser': False})
         assert all(t['readByUser'] is False for t in api_json['userTags'])
         # Two unread tags on one note count as one unread message.
-        assert api_json['myUnreadMessageCount'] == 1
+        assert api_json['unreadMessageCount'] == 1
         assert TestListUserTags._api_list_user_tags(client)['notifications'][0]['readByUser'] is False
-        assert client.get('/api/profile/my').json['myUnreadMessageCount'] == 1
+        assert client.get('/api/profile/my').json['unreadMessageCount'] == 1
 
     def test_unread_count_covers_all_my_items(self, client, fake_auth, note):
         """The returned count is all of the user's unread items, not just this one, and leaves out other users' tags."""
@@ -757,8 +757,8 @@ class TestUpdateUserTags:
         self._create_tag(coe_advisor_uid, other_note)
         self._create_tag(admin_uid, note)
         fake_auth.login(coe_advisor_uid)
-        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})['myUnreadMessageCount'] == 1
-        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': False})['myUnreadMessageCount'] == 2
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': True})['unreadMessageCount'] == 1
+        assert self._api_update_user_tags(client, {'ids': [user_tag.id], 'readByUser': False})['unreadMessageCount'] == 2
 
     def test_unread_count_by_type(self, client, fake_auth, note, comment):
         """Returns the unread count of each type, so the inbox's New label can follow its filters."""
@@ -766,9 +766,9 @@ class TestUpdateUserTags:
         UserTag.create(user_id=_user_id(coe_advisor_uid), object_id=comment.id, object_type='comment')
         fake_auth.login(coe_advisor_uid)
         api_json = self._api_update_user_tags(client, {'ids': [note_tag.id], 'readByUser': True})
-        assert api_json['myUnreadMessageCountByType'] == {**NO_UNREAD, 'appointment': 1}
+        assert api_json['unreadMessageCountByType'] == {**NO_UNREAD, 'appointment': 1}
         api_json = self._api_update_user_tags(client, {'ids': [note_tag.id], 'readByUser': False})
-        assert api_json['myUnreadMessageCountByType'] == {**NO_UNREAD, 'appointment': 1, 'note': 1}
+        assert api_json['unreadMessageCountByType'] == {**NO_UNREAD, 'appointment': 1, 'note': 1}
 
     def test_archive_and_unarchive(self, client, fake_auth, note):
         """Moves an item between the list and the archived list, and keeps archived items out of the unread count."""
@@ -781,13 +781,13 @@ class TestUpdateUserTags:
         fake_auth.login(coe_advisor_uid)
         api_json = self._api_update_user_tags(client, {'ids': ids, 'archivedByUser': True})
         assert all(t['archivedByUser'] is True and t['readByUser'] is False for t in api_json['userTags'])
-        assert api_json['myUnreadMessageCount'] == 0
+        assert api_json['unreadMessageCount'] == 0
         assert TestListUserTags._api_list_user_tags(client)['notifications'] == []
         assert [n['object']['id'] for n in TestArchivedUserTags._api_archived_user_tags(client)['archived']] == [note.id]
 
         api_json = self._api_update_user_tags(client, {'ids': ids, 'archivedByUser': False})
         assert all(t['archivedByUser'] is False for t in api_json['userTags'])
-        assert api_json['myUnreadMessageCount'] == 1
+        assert api_json['unreadMessageCount'] == 1
         assert [n['object']['id'] for n in TestListUserTags._api_list_user_tags(client)['notifications']] == [note.id]
         assert TestArchivedUserTags._api_archived_user_tags(client)['archived'] == []
 
