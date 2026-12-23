@@ -7,7 +7,7 @@
         md="4"
         sm="5"
       >
-        <section aria-labelledby="page-header">
+        <section aria-label="Messages List">
           <h1 id="page-header">Messages</h1>
           <div class="d-flex align-center border-b-md flex-wrap pb-1">
             <MessageFilters v-model="filtersApplied" :is-archive="showingArchive" />
@@ -56,7 +56,7 @@
           </p>
           <ul v-if="!isLoading && size(visibleNotifications)">
             <li
-              v-for="notification in visibleNotifications"
+              v-for="(notification, index) in visibleNotifications"
               :key="messageKey(notification)"
               class="border-b-sm list-no-bullets"
               :class="{
@@ -69,20 +69,25 @@
                   :aria-current="isSelected(notification) ? 'true' : undefined"
                   class="d-block message-select-btn px-1 px-lg-2"
                   :class="{
-                    'opacity-40': notification.readByUser,
-                    'opacity-70': notification.readByUser && isSelected(notification)
+                    'opacity-60': notification.readByUser,
+                    'opacity-80': notification.readByUser && isSelected(notification)
                   }"
                   type="button"
                   @click="() => showDetail(notification)"
                 >
-                  <div class="d-flex align-baseline justify-space-between" :class="{'font-weight-bold': !notification.readByUser}">
+                  <div class="d-flex align-baseline justify-space-between">
+                    <span class="sr-only">open {{ notification.readByUser ? '' : 'unread' }} message {{ index + 1 }} of {{ size(visibleNotifications) }} from</span>
                     <div
                       :id="`${messageKey(notification)}-author`"
                       class="mr-1 text-truncate"
                     >
-                      {{ authorName(notification) }}
-                    </div>
-                    <div :id="`${messageKey(notification)}-date`">{{ dateOrTime(messageDate(notification.object)) }}</div>
+                      {{ authorName(newestUserTag(notification), notification.object) }}
+                    </div><span class="sr-only">on</span>
+                    <TimelineDate
+                      :id="`${messageKey(notification)}-date`"
+                      :class="{'font-weight-bold': !notification.readByUser}"
+                      :date="notification.object.startsAt || notification.object.updatedAt || notification.object.createdAt"
+                    />
                   </div>
                   <div class="d-flex align-center justify-space-between">
                     <AcademicTimelineCategory
@@ -91,6 +96,7 @@
                       :label="messageLabel(notification.object)"
                       :message="notification.object"
                     />
+                    <span class="sr-only">for</span>
                     <span
                       v-if="get(notification.object, 'student')"
                       :id="`${messageKey(notification)}-student`"
@@ -111,14 +117,15 @@
                 </button>
                 <div class="px-2 context-menu-btn">
                   <v-menu eager>
-                    <template #activator="{ props }">
+                    <template #activator="{props: menuProps}">
                       <v-btn
                         :id="`${messageKey(notification)}-context-menu-btn`"
+                        v-bind="menuProps"
+                        :aria-label="`message actions, ${index + 1} of ${size(visibleNotifications)}`"
                         height="1.5rem"
                         width="1.5rem"
                         :icon="mdiDotsHorizontalCircleOutline"
                         variant="plain"
-                        v-bind="props"
                       />
                     </template>
                     <v-list
@@ -170,8 +177,17 @@
         md="8"
         sm="7"
       >
-        <section id="message-detail" aria-labelledby="detail-header" class="message-detail pl-md-6">
-          <h2 v-if="!selectedNotification && !isLoading" id="detail-header" class="font-size-20 font-weight-regular text-medium-emphasis">
+        <section
+          id="message-detail"
+          aria-label="Message Detail panel"
+          aria-live="polite"
+          class="message-detail pl-md-6"
+        >
+          <h2
+            v-if="!selectedNotification && !isLoading"
+            id="detail-header"
+            class="font-size-20 font-weight-regular text-medium-emphasis"
+          >
             No messages {{ isVisibleListEmpty ? '' : 'selected' }}
           </h2>
           <div v-if="selectedMessage">
@@ -186,6 +202,7 @@
                 :label="messageLabel(selectedMessage)"
                 :message="selectedMessage"
               />
+              <span class="sr-only">for</span>
               <router-link
                 v-if="get(selectedMessage, 'student')"
                 id="link-to-timeline-message"
@@ -273,7 +290,6 @@
 
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
-import {DateTime} from 'luxon'
 import {every, filter, find, findIndex, get, includes, intersection, isEmpty, isEqual, keyBy, keys, last, map, noop, orderBy, pick, reject, size, sumBy, trim} from 'lodash'
 import {mdiAccountCircle, mdiDotsHorizontalCircleOutline} from '@mdi/js'
 import AcademicTimelineCategory from '@/components/student/profile/academic-timeline/AcademicTimelineCategory.vue'
@@ -285,7 +301,7 @@ import MessageFilters from '@/components/notification/MessageFilters'
 import TimelineDate from '@/components/student/profile/TimelineDate'
 import {archiveUserTags, getArchivedUserTags, listUserTags, markUserTagsRead, markUserTagsUnread, unarchiveUserTags} from '@/api/user-tags.ts'
 import {shouldDisplayUpdatedAt, stripHtmlAndSummarize, summarizeNoteForAcademicTimeline} from '@/lib/note.ts'
-import {alertScreenReader, pluralize, putFocusNextTick, studentRoutePath} from '@/lib/utils'
+import {alertScreenReader, oxfordJoin, pluralize, putFocusNextTick, studentRoutePath} from '@/lib/utils'
 import {useContextStore} from '@/stores/context'
 
 const contextStore = useContextStore()
@@ -317,7 +333,7 @@ const newMessageCount = computed(() => {
   }
   const typeFilters = intersection(filtersApplied.value, Object.keys(MESSAGE_TYPES))
   return isEmpty(typeFilters)
-    ? currentUser.myUnreadMessageCount
+    ? currentUser.unreadMessageCount
     : sumBy(typeFilters, type => get(unreadCountByType.value, type, 0))
 })
 const notifications = ref(undefined)
@@ -342,7 +358,6 @@ const NOTIFICATION_ACTIONS = {
   unread: {execute: markUserTagsUnread, announcement: 'Message marked unread'}
 }
 const READ_STATES = ['read', 'unread'] as const
-const TODAY = DateTime.now()
 
 // Each list request gets the next id. A response is used only if its request is still the latest one, so a slow reply for
 // old filters can't overwrite a newer list.
@@ -372,13 +387,30 @@ watch([activeFilters, showingArchive], ([filters, isArchive], [previousFilters, 
       selectedNotification.value = undefined
     }
   }
+  const announceShowing = () => {
+    const visibleCount = size(visibleNotifications.value)
+    let descriptor = 'message'
+    let onTypes = ''
+    if (isArchive) {
+      descriptor = 'archived message'
+    } else if (get(filters, 'readState')) {
+      descriptor = `${filters.readState} message`
+    }
+    if (size(get(filters, 'messageTypes'))) {
+      onTypes = `on ${oxfordJoin(map(filters.messageTypes, type => `${type}s`))}`
+    }
+    alertScreenReader(`${visibleCount ? 'Showing' : ''} ${pluralize(descriptor, visibleCount, {0: 'No'})} ${onTypes}`)
+  }
   // A list already loaded with these filters is shown as it is when the user switches back to it.
   if (!visibleNotifications.value) {
+    alertScreenReader(`Loading ${isArchive ? 'archived' : get(filters, 'readState', '')} messages`)
     loadList().then(isLatest => {
       if (isLatest) {
-        alertScreenReader(`Showing ${pluralize('message', size(visibleNotifications.value))}`)
+        announceShowing()
       }
     })
+  } else {
+    announceShowing()
   }
 })
 
@@ -387,15 +419,11 @@ const applyUpdatedTags = (notification, data) => {
   notification.userTags = map(notification.userTags, tag => updatedById[tag.id] || tag)
   notification.archivedByUser = every(notification.userTags, 'archivedByUser')
   notification.readByUser = every(notification.userTags, 'readByUser')
-  currentUser.myUnreadMessageCount = data.myUnreadMessageCount
-  unreadCountByType.value = data.myUnreadMessageCountByType
+  currentUser.unreadMessageCount = data.unreadMessageCount
+  unreadCountByType.value = data.unreadMessageCountByType
 }
 
-const authorName = notification => {
-  // Who wrote the newest mention of the user
-  const message = notification.object
-  const taggedObjectId = notification.userTags[0].objectId
-  const mention = isNewestTagInRecord(notification) ? message : find(message.comments, {id: taggedObjectId})
+const authorName = (mention, message) => {
   return get(mention, 'author.name') || get(message, 'author.name') || get(message, 'advisor.name')
 }
 
@@ -407,19 +435,6 @@ const clearLists = () => {
 
 const commentsEnabled = message => {
   return includes(['appointment', 'eForm'], message.type) || (message.type === 'note' && !message.legacySource)
-}
-
-const dateOrTime = isoDate => {
-  const localDate = DateTime.fromISO(isoDate).setZone(contextStore.config.timezone)
-  let format
-  if (localDate.hasSame(TODAY, 'day')) {
-    format = 'h:mma'
-  } else if (localDate.hasSame(TODAY, 'year')) {
-    format = 'MMM d'
-  } else {
-    format = 'MMM d, yyyy'
-  }
-  return localDate.toFormat(format)
 }
 
 const focusNeighbor = (index, options = {}) => {
@@ -466,9 +481,8 @@ const loadList = () => {
       list.value = filter(data[key], 'object')
       page.value = {loaded: size(data[key]), total: data.totalCount}
       pageSize.value = data.pageSize
-      // Only the inbox response has the unread counts, since the archive shows no "New" label.
-      if (data.myUnreadMessageCountByType) {
-        unreadCountByType.value = data.myUnreadMessageCountByType
+      if (data.unreadMessageCountByType) {
+        unreadCountByType.value = data.unreadMessageCountByType
       }
       // The open message stays open even when it isn't on this page, e.g. an unread message that opening marked read.
       selectedNotification.value = find(list.value, isSelected) || selectedNotification.value
@@ -481,16 +495,13 @@ const loadList = () => {
   })
 }
 
-// The server does the filtering. This check is for a message that changes after it was loaded.
 const matchesFilters = notification => {
   const {messageTypes, readState} = activeFilters.value
   return (!readState || notification.readByUser === (readState === 'read'))
     && (isEmpty(messageTypes) || includes(messageTypes, notification.object.type))
 }
 
-const messageDate = message => message.startsAt || message.createdAt
-
-const messageKey = notification => `${notification.object.type}-${notification.object.id}`
+const messageKey = notification => `msgs-${notification.object.type}-${notification.object.id}`
 
 const messageLabel = message => {
   return message.type === 'note' && message.peerAdvisingDepartmentId ? 'Peer Note' : MESSAGE_TYPES[message.type].name
@@ -533,6 +544,13 @@ const moveBetweenLists = notification => {
 }
 
 const newestTagId = notification => notification.userTags[0].id
+
+const newestUserTag = notification => {
+  // The most recent mention of this user in the thread
+  const message = notification.object
+  const taggedObjectId = notification.userTags[0].objectId
+  return isNewestTagInRecord(notification) ? message : find(message.comments, {id: taggedObjectId})
+}
 
 const onSaveComment = comment => {
   const commentParentId = comment.parentNoteId || comment.parentId
@@ -588,6 +606,7 @@ const showDetail = notification => {
   selectedNotification.value = notification
   if (!notification.readByUser) {
     markUserTagsRead(map(notification.userTags, 'id')).then(data => {
+      alertScreenReader('Message marked read')
       applyUpdatedTags(notification, data)
       // Move focus only if it would be lost with the button. The user may already be in the message detail.
       const hadFocus = document.activeElement?.id === `${messageKey(notification)}-select-btn`
@@ -640,6 +659,8 @@ const updateNotification = (actionOption, notification) => {
           const index = removeIfFilteredOut(notification)
           if (index >= 0) {
             focusNeighbor(index)
+          } else {
+            putFocusNextTick(`${messageKey(notification)}-context-menu-btn`)
           }
         }
         alertScreenReader(action.announcement)
@@ -675,6 +696,9 @@ const updateNotification = (actionOption, notification) => {
 </style>
 
 <style>
+.message-detail .academic-timeline-column-date {
+  margin-right: -8px !important;
+}
 .message-detail .edit-note-comment {
   margin-left: -8px;
   width: 100% !important;

@@ -35,7 +35,7 @@ export const ANONYMOUS_USER: BoaUser = {
   myCohorts: [] as Cohort[],
   myCuratedGroups: [] as CuratedGroup[],
   myDraftNoteCount: undefined as number | undefined,
-  myUnreadMessageCount: undefined as number | undefined,
+  unreadMessageCount: undefined as number | undefined,
   name: undefined,
   preferences: {
     sortBy: undefined as string | undefined,
@@ -139,6 +139,9 @@ export function oxfordJoin(arr, zeroString?) {
 }
 
 export function pluralize(noun: string, count: number, substitutions = {}, pluralSuffix = 's') {
+  if (isNil(count)) {
+    count = 0
+  }
   return (`${substitutions[count] || substitutions['other'] || count.toLocaleString()} ` + (count !== 1 ? `${noun}${pluralSuffix}` : noun))
 }
 

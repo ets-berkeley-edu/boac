@@ -11,7 +11,6 @@
       <template #activator="{ props }">
         <button
           id="header-dropdown-under-name"
-          :aria-label="`${currentUser.firstName || `UID ${currentUser.uid}`} quick links`"
           class="v-btn button-menu header-button-menu bg-primary px-1 px-sm-3 text-body-1 text-white"
           :class="{'button-menu-active': isMenuOpen}"
           v-bind="props"
@@ -19,7 +18,8 @@
         >
           {{ currentUser.firstName || `UID:${currentUser.uid}` }}
           <v-icon :icon="mdiMenuDown" size="1.5rem" />
-          <NewMessageCount />
+          <span class="sr-only"> quick links</span>
+          <NewMessageCount id-prefix="header-button" />
         </button>
       </template>
       <v-list aria-labelledby="header-dropdown-under-name" density="compact">
@@ -139,7 +139,7 @@
             variant="text"
           >
             <template #append>
-              <NewMessageCount class="ml-2" />
+              <NewMessageCount class="ml-2" id-prefix="header-menu" />
             </template>
           </v-btn>
         </v-list-item>

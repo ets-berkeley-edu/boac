@@ -101,16 +101,16 @@ class TestUserProfile:
         assert departments[0]['memberships'][0]['role'] == 'advisor'
 
 
-class TestMyUnreadMessageCount:
+class TestUnreadMessageCount:
 
     def test_not_authenticated(self, client):
         """Returns zero for an anonymous visitor."""
-        assert _api_my_profile(client)['myUnreadMessageCount'] == 0
+        assert _api_my_profile(client)['unreadMessageCount'] == 0
 
     def test_no_user_tags(self, client, fake_auth):
         """Returns zero when nobody has tagged the current user."""
         fake_auth.login(coe_advisor_uid)
-        assert _api_my_profile(client)['myUnreadMessageCount'] == 0
+        assert _api_my_profile(client)['unreadMessageCount'] == 0
 
     def test_unread_count(self, client, fake_auth):
         """Counts only the current user's unread, unarchived tags."""
@@ -126,7 +126,7 @@ class TestMyUnreadMessageCount:
         # Another user's tag on the same note doesn't count for the current user.
         UserTag.create(user_id=AuthorizedUser.get_id_per_uid(admin_uid), object_id=notes[0].id, object_type='note')
         fake_auth.login(coe_advisor_uid)
-        assert _api_my_profile(client)['myUnreadMessageCount'] == 2
+        assert _api_my_profile(client)['unreadMessageCount'] == 2
 
 
 class TestMyCohorts:

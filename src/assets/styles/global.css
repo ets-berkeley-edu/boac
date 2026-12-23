@@ -2,7 +2,7 @@
   max-width: max-content;
   width: 100%;
 }
-.alerts-count {
+.alerts-count.v-badge {
   .v-badge__badge {
     border-color: rgba(var(--v-border-color), var(--v-border-opacity)) !important;
     border-radius: 16px;
@@ -10,7 +10,7 @@
     border-width: 1px !important;
     display: block;
     font-size: 1rem !important;
-    font-weight: 800;
+    font-weight: 800 !important;
     padding: 5px 12px;
   }
 }
